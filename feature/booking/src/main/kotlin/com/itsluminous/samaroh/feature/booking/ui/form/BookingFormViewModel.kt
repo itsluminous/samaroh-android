@@ -21,6 +21,7 @@ import com.itsluminous.samaroh.feature.booking.domain.BookingActorProvider
 import com.itsluminous.samaroh.feature.booking.domain.BuiltInEventType
 import com.itsluminous.samaroh.feature.booking.domain.EventTypePresets
 import com.itsluminous.samaroh.feature.booking.domain.TentativeFollowUpPlanner
+import com.itsluminous.samaroh.feature.booking.reminders.BookingChangeReplanner
 import com.itsluminous.samaroh.feature.booking.reminders.NotificationPromptPrefs
 import com.itsluminous.samaroh.feature.booking.reminders.requestedBeforeOnce
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -202,6 +203,7 @@ class BookingFormViewModel
         fieldPrefs: BookingFormFieldPrefs,
         private val notificationPromptPrefs: NotificationPromptPrefs,
         private val clock: Clock,
+        private val reminderReplanner: BookingChangeReplanner,
     ) : ViewModel() {
         private val editBookingId: String? = savedStateHandle.get<String?>("bookingId")?.ifBlank { null }
         private val prefillDate: LocalDate? =
@@ -513,6 +515,8 @@ class BookingFormViewModel
                     deletedAt = null,
                 )
             bookingRepository.saveBooking(booking)
+            // Pre-event alarm for a timed booking must exist before the 09:00 pass (ADR-111).
+            reminderReplanner.requestReplan()
 
             // The advance is simply the FIRST payment row, dated today (§2, §4.1).
             if (base == null && !marker && form.advancePaise > 0) {

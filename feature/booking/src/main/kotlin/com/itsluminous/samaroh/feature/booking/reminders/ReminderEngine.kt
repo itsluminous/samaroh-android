@@ -120,7 +120,7 @@ class ReminderEngine
         suspend fun runDailyPass() {
             val today = LocalDate.now(clock)
             ledger.prune(today)
-            preEventNeedsExactPrompt = false
+            var preEventNeedsExactPrompt = false
             // Style/sound resolved ONCE at fire time and honored by EVERY reminder kind
             // (ADR-045) — payment, follow-up and upcoming alike.
             val settings = prefs.current()
@@ -139,13 +139,12 @@ class ReminderEngine
                 if (actor.canReceiveUpcomingReminders) runUpcomingReminders(business.id, today, settings)
                 // Pre-event reminders (ADR-111) follow the same `booking.view` gate; a member
                 // without it gets its stale alarms disarmed like a switched-off setting.
-                runPreEventReminders(business.id, today, settings, enabled = actor.canReceiveUpcomingReminders)
+                if (runPreEventReminders(business.id, today, settings, enabled = actor.canReceiveUpcomingReminders)) {
+                    preEventNeedsExactPrompt = true
+                }
             }
             prefs.setExactPromptPending(preEventNeedsExactPrompt)
         }
-
-        /** Set by [runPreEventReminders] when a timed booking inside the horizon was armed INEXACTLY. */
-        private var preEventNeedsExactPrompt = false
 
         /**
          * Snooze re-fire (ADR-094): re-validate the reminder against CURRENT state — a
@@ -435,7 +434,7 @@ class ReminderEngine
          * 2. ARM — each planned booking whose key is not FIRED/ACKED/SNOOZED is (re-)armed
          *    idempotently (same per-booking PendingIntent) and recorded SCHEDULED.
          * When exact alarms are not permitted the alarm is armed inexactly (never a crash,
-         * §6) and the pass flags that the permission is now worth asking for — only if a
+         * §6) and the pass returns true — the permission is now worth asking for — only if a
          * timed booking is actually in the window (never on a fresh install).
          */
         private suspend fun runPreEventReminders(
@@ -443,7 +442,7 @@ class ReminderEngine
             today: LocalDate,
             settings: UpcomingReminderPrefs,
             enabled: Boolean,
-        ) {
+        ): Boolean {
             val now = clock.instant()
             val zone = zone()
             val active = enabled && settings.preEventEnabled
@@ -471,17 +470,18 @@ class ReminderEngine
                     current != null && current.startDateTime == key.startDateTime && current.leadMinutes == key.leadMinutes
                 if (!stillPlanned) dropPreEvent(key)
             }
-            if (!active) return
+            if (!active) return false
 
             // 2. arm
             val canExact = exactAlarms.canScheduleExact()
-            if (!canExact && PreEventReminderPlanner.needsExactAlarms(bookings, now, zone)) preEventNeedsExactPrompt = true
+            val needsPrompt = !canExact && PreEventReminderPlanner.needsExactAlarms(bookings, now, zone)
             for (item in plan) {
                 val key = ReminderLedgerKey.PreEvent(item.booking.id, item.startDateTime, item.leadMinutes)
                 if (ledger.entry(key)?.blocksPlanning == true) continue
                 PreEventReminderAlarmReceiver.schedule(context, key, item.triggerAtMillis)
                 ledger.mark(key, ReminderFireState.SCHEDULED, keepUntil = item.booking.startDate)
             }
+            return needsPrompt
         }
 
         private suspend fun dropPreEvent(key: ReminderLedgerKey.PreEvent) {

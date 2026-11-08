@@ -7,8 +7,10 @@ import com.itsluminous.samaroh.feature.booking.domain.BookingActorProvider
 import com.itsluminous.samaroh.feature.booking.domain.EventTypeCatalog
 import com.itsluminous.samaroh.feature.booking.domain.EventTypesProvider
 import com.itsluminous.samaroh.feature.booking.domain.SessionBookingActorProvider
+import com.itsluminous.samaroh.feature.booking.reminders.BookingChangeReplanner
 import com.itsluminous.samaroh.feature.booking.reminders.BookingReminderTestFirer
 import com.itsluminous.samaroh.feature.booking.reminders.DataStoreNotificationPromptPrefs
+import com.itsluminous.samaroh.feature.booking.reminders.EngineBookingChangeReplanner
 import com.itsluminous.samaroh.feature.booking.reminders.NotificationPromptPrefs
 import com.itsluminous.samaroh.feature.booking.reminders.ReminderPostSyncHook
 import com.itsluminous.samaroh.feature.booking.reminders.ReminderSessionStore
@@ -56,6 +58,10 @@ abstract class BookingFeatureModule {
     /** Settings Test button fires a sample through the real reminder pipeline (ADR-045). */
     @Binds
     abstract fun bindReminderTestFirer(impl: BookingReminderTestFirer): ReminderTestFirer
+
+    /** Booking saved → re-plan reminders at once, even offline (ADR-111). */
+    @Binds
+    abstract fun bindBookingChangeReplanner(impl: EngineBookingChangeReplanner): BookingChangeReplanner
 
     /** Sign-out wipes the per-user reminder ledger + disarms snoozes (ADR-095 on ADR-040). */
     @Binds

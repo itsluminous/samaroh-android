@@ -21,11 +21,25 @@ class BookingReminderStartupInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val appContext = context.applicationContext
         ProcessLifecycleOwner.get().lifecycle.addObserver(
-            reminderScheduleObserver {
-                BookingReminderWorker.ensureScheduled(appContext)
-                // ON_START runs after Application.onCreate, so the Hilt graph exists here
-                // (unlike this initializer's own create(), a ContentProvider-time call).
-                reminderDeps(appContext)?.preEventReplanner()?.ensureStarted()
+            reminderScheduleObserver { BookingReminderWorker.ensureScheduled(appContext) },
+        )
+        // Pre-event settings watcher (ADR-111): foreground-only. ON_START runs after
+        // Application.onCreate, so the Hilt graph exists here (unlike this initializer's own
+        // create(), a ContentProvider-time call); the CURRENT graph's replanner is started and
+        // the one started last is stopped on ON_STOP.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                private var active: PreEventPrefsReplanner? = null
+
+                override fun onStart(owner: LifecycleOwner) {
+                    active?.stop()
+                    active = runCatching { reminderDeps(appContext)?.preEventReplanner() }.getOrNull()?.also { it.start() }
+                }
+
+                override fun onStop(owner: LifecycleOwner) {
+                    active?.stop()
+                    active = null
+                }
             },
         )
     }

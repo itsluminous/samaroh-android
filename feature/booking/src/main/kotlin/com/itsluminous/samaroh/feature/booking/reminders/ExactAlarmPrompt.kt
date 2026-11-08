@@ -21,6 +21,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -31,7 +32,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -123,9 +123,13 @@ fun Context.openExactAlarmSettings() {
 
 /**
  * Re-plans pre-event alarms as soon as the per-device setting changes (toggle, lead
- * minutes) instead of waiting for the next sync/09:00 pass (ADR-111). Started once per
- * process from [BookingReminderStartupInitializer]'s first ON_START (the Hilt graph exists
- * by then); the first emission is the current value and is skipped.
+ * minutes) instead of waiting for the next sync/09:00 pass (ADR-111). Collection runs only
+ * while the process is STARTED — [BookingReminderStartupInitializer] calls [start] on every
+ * ON_START (the Hilt graph exists by then) and [stop] on ON_STOP — because settings only
+ * change from inside the app, and a background collector on a component that is no longer
+ * current (the instrumented suite builds one per test class) must never run a pass against
+ * a database another component is clearing. The first emission after [start] is the current
+ * value and is skipped.
  */
 @Singleton
 class PreEventPrefsReplanner
@@ -134,16 +138,48 @@ class PreEventPrefsReplanner
         private val prefs: BookingReminderPrefs,
         private val engine: ReminderEngine,
     ) {
-        private val started = AtomicBoolean(false)
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private var job: Job? = null
+
+        @Synchronized
+        fun start() {
+            if (job?.isActive == true) return
+            job =
+                prefs.prefs
+                    .map { it.preEventEnabled to it.preEventLeadMinutes }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .onEach { runCatching { engine.runDailyPass() } }
+                    .launchIn(scope)
+        }
+
+        @Synchronized
+        fun stop() {
+            job?.cancel()
+            job = null
+        }
+    }
+
+/**
+ * "A booking was saved — re-plan reminders now" (ADR-111). Online, the on-change sync's
+ * pull already re-runs the engine (`ReminderPostSyncHook`); OFFLINE (signed-out owner mode,
+ * or no network) nothing would plan a pre-event alarm for a booking created today until the
+ * 09:00 worker — too late for an event this afternoon. The form calls this after every save;
+ * the pass is idempotent, so the extra run online is harmless.
+ */
+fun interface BookingChangeReplanner {
+    fun requestReplan()
+}
+
+@Singleton
+class EngineBookingChangeReplanner
+    @Inject
+    constructor(
+        private val engine: ReminderEngine,
+    ) : BookingChangeReplanner {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        fun ensureStarted() {
-            if (!started.compareAndSet(false, true)) return
-            prefs.prefs
-                .map { it.preEventEnabled to it.preEventLeadMinutes }
-                .distinctUntilChanged()
-                .drop(1)
-                .onEach { runCatching { engine.runDailyPass() } }
-                .launchIn(scope)
+        override fun requestReplan() {
+            scope.launch { runCatching { engine.runDailyPass() } }
         }
     }

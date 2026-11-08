@@ -59,7 +59,11 @@ class BookingFormViewModelTest {
         fieldPrefs = fieldPrefs,
         notificationPromptPrefs = notificationPromptPrefs,
         clock = clock,
+        reminderReplanner = { replanRequests++ },
     )
+
+    /** ADR-111: every save asks the reminder engine to re-plan (pre-event alarms, offline too). */
+    private var replanRequests = 0
 
     @Test
     fun `tapped empty date prefills start AND end date`() =
@@ -360,6 +364,8 @@ class BookingFormViewModelTest {
                         .single()
                         .invoiceNumber,
                 ).isEqualTo("INV-CUSTOM-7")
+                // ADR-111: a save re-plans reminders at once (pre-event alarm, even offline).
+                assertThat(replanRequests).isEqualTo(1)
                 cancelAndIgnoreRemainingEvents()
             }
         }

@@ -5134,11 +5134,20 @@ calendar apps and is NOT appropriate here). The permission is denied by default 
    row keeps offering the fix forever. The dialog text lives in the booking namespace
    (`booking.reminder.exact_alarm_title/_body`) so both features reference one copy; the
    button reuses `settings.reminders.permission_fix` ("Allow").
-6. **Settings changes re-plan at once.** `PreEventPrefsReplanner` (singleton, started on the
-   process's first ON_START from `BookingReminderStartupInitializer` — the Hilt graph exists
-   by then, unlike the ContentProvider-time `create()`) collects (enabled, lead) and runs a
-   pass on change, so toggling or picking a preset re-arms/cancels without waiting for the
-   next sync or 09:00 run.
+6. **Settings changes and saves re-plan at once.** `PreEventPrefsReplanner` collects
+   (enabled, lead) and runs a pass on change, so toggling or picking a preset re-arms/cancels
+   without waiting for the next sync or 09:00 run. It is FOREGROUND-ONLY: started on every
+   process ON_START and stopped on ON_STOP by `BookingReminderStartupInitializer` (the Hilt
+   graph exists by then, unlike the ContentProvider-time `create()`). *Why (found on the
+   emulator, 2026-11-08):* the first cut started it once per process and never stopped it;
+   the instrumented suite builds one Hilt graph per test class, and the stale graph's
+   collector reacted to the next class's `settings.clear()` by running a pass on a database
+   instance the new class was `clearAllTables()`-ing — `SQLITE_BUSY` crash. Settings only
+   change from inside the app, so a foreground-bound collector loses nothing. Likewise the
+   booking FORM asks for a re-plan after every save (`BookingChangeReplanner`, bound to
+   `EngineBookingChangeReplanner`): online the on-change sync's pull already re-runs the
+   engine, but OFFLINE (signed-out owner mode) nothing would arm a pre-event alarm for a
+   booking created today until the 09:00 worker — too late for this afternoon's event.
 7. **Settings UI** (`ReminderSettingsScreen`, between lead days and style): section "Before
    the event starts", switch "Remind before the start time" with the no-time/marker
    supporting line, and — only while on (hide, don't grey) — "How long before" chips
@@ -5158,7 +5167,8 @@ untouched).
 
 **Consequences.** `ReminderEngine` gains an `exactAlarms: ExactAlarmGate` constructor
 parameter (defaulted; Hilt uses the secondary `@Inject` constructor — tests build the engine
-with a stub gate). `ReminderReceiverDependencies` exposes `preEventReplanner()`.
+with a stub gate). `ReminderReceiverDependencies` exposes `preEventReplanner()`; `BookingFormViewModel` gains a
+`BookingChangeReplanner` constructor parameter (test passes a counting lambda).
 `UpcomingReminderPrefs` / `DeviceSettings` gain the two pre-event fields;
 `ReminderPermissionsStatus.rows` gains `preEventEnabled`. Manifest: two receivers
 (`PreEventReminderAlarmReceiver`, exported `ExactAlarmPermissionReceiver` with the system
