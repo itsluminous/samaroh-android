@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.itsluminous.samaroh.core.data.settings.SettingsDataStore
@@ -64,6 +65,9 @@ data class DeviceSettings(
     val reminderStyle: ReminderStyle,
     /** Ringtone URI for the full-screen popup, or null for the system default. */
     val reminderSoundUri: String?,
+    /** Pre-event reminder (ADR-111): N minutes before a timed booking's start; on by default. */
+    val preEventReminderEnabled: Boolean,
+    val preEventLeadMinutes: Int,
     /** Booking-form optional fields (ADR-020): deposit hidden by default. */
     val bookingFormShowDeposit: Boolean,
     val bookingFormShowSource: Boolean,
@@ -79,6 +83,8 @@ data class DeviceSettings(
  * - `booking_reminder_lead_days`: Set<String> of day counts
  * - `booking_reminder_style`: String — `notification` | `fullscreen` | `fullscreen_always`
  * - `booking_reminder_sound_uri`: String — ringtone URI
+ * - `booking_pre_event_enabled`: Boolean — "N minutes before the start time" reminder (ADR-111)
+ * - `booking_pre_event_lead_minutes`: Int — the N
  *
  * Theme keys (`theme_mode`, `dynamic_color`) are menu-owned.
  */
@@ -100,6 +106,8 @@ class SettingsPreferencesDataSource
                             ?: DEFAULT_LEAD_DAYS,
                     reminderStyle = ReminderStyle.fromWire(prefs[KEY_REMINDER_STYLE]),
                     reminderSoundUri = prefs[KEY_REMINDER_SOUND_URI]?.ifEmpty { null },
+                    preEventReminderEnabled = prefs[KEY_PRE_EVENT_ENABLED] ?: DEFAULT_PRE_EVENT_ENABLED,
+                    preEventLeadMinutes = prefs[KEY_PRE_EVENT_LEAD_MINUTES]?.takeIf { it > 0 } ?: DEFAULT_PRE_EVENT_LEAD_MINUTES,
                     bookingFormShowDeposit = prefs[KEY_BOOKING_FORM_SHOW_DEPOSIT] ?: false,
                     bookingFormShowSource = prefs[KEY_BOOKING_FORM_SHOW_SOURCE] ?: true,
                     bookingFormShowTimes = prefs[KEY_BOOKING_FORM_SHOW_TIMES] ?: true,
@@ -131,6 +139,14 @@ class SettingsPreferencesDataSource
             }
         }
 
+        suspend fun setPreEventReminderEnabled(enabled: Boolean) {
+            dataStore.edit { it[KEY_PRE_EVENT_ENABLED] = enabled }
+        }
+
+        suspend fun setPreEventLeadMinutes(minutes: Int) {
+            dataStore.edit { it[KEY_PRE_EVENT_LEAD_MINUTES] = minutes }
+        }
+
         suspend fun setBookingFormShowDeposit(show: Boolean) {
             dataStore.edit { it[KEY_BOOKING_FORM_SHOW_DEPOSIT] = show }
         }
@@ -156,6 +172,8 @@ class SettingsPreferencesDataSource
             val KEY_REMINDER_LEAD_DAYS = stringSetPreferencesKey("booking_reminder_lead_days")
             val KEY_REMINDER_STYLE = stringPreferencesKey("booking_reminder_style")
             val KEY_REMINDER_SOUND_URI = stringPreferencesKey("booking_reminder_sound_uri")
+            val KEY_PRE_EVENT_ENABLED = booleanPreferencesKey("booking_pre_event_enabled")
+            val KEY_PRE_EVENT_LEAD_MINUTES = intPreferencesKey("booking_pre_event_lead_minutes")
             val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
             val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
 
@@ -168,6 +186,14 @@ class SettingsPreferencesDataSource
             val KEY_BOOKING_CALENDAR_ICON_ALPHA = floatPreferencesKey("booking_calendar_icon_alpha")
 
             val DEFAULT_LEAD_DAYS: Set<Int> = sortedSetOf(1, 3)
+
+            /** ADR-111: on by default, 1 hour before — the owner's requested default. */
+            const val DEFAULT_PRE_EVENT_ENABLED = true
+            const val DEFAULT_PRE_EVENT_LEAD_MINUTES = 60
+
+            /** Settings chips for the pre-event lead (minutes); Custom… accepts 1..[MAX_PRE_EVENT_LEAD_MINUTES]. */
+            val PRE_EVENT_LEAD_PRESETS: List<Int> = listOf(15, 30, 60, 120, 180)
+            const val MAX_PRE_EVENT_LEAD_MINUTES = 24 * 60
 
             /** Default (original watermark look): below the crossfade's date-fade start. */
             const val DEFAULT_CALENDAR_ICON_ALPHA = CalendarDayCrossfade.SLIDER_DEFAULT

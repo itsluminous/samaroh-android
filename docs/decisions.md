@@ -5054,3 +5054,124 @@ script. Not tripled: the other classes stay `En`/`Hi` (suite time).
 `HelpStep.hiLatn` / `all()` (additive, defaulted). No schema, repository or string-key change
 (the keys came from the shared track). AGENTS.md: "en + hi + hi-Latn", the formatter rule
 (resolve through `FormatLocale`), the e2e third variant. No release.
+
+## ADR-111 — Pre-event reminder: N minutes before a booking's START TIME, exact alarm with inexact fallback (2026-11-08)
+
+**Status:** accepted (owner requirement: "remind me 1 hour before the event starts"). Android
+only (`feature:booking` + `feature:menu` settings + shared strings/guide); no schema, wire or
+repository-contract change — the reminder derives from the synced `bookings.start_time`
+(nullable `LocalTime`, confirmed in `core:model Booking.startTime`) and is DEVICE delivery
+state in the ADR-094 ledger. Web has no reminders (platform native); the Help task is marked
+`platforms: ["android"]` and publishes to Pages like every guide change (ADR-108).
+
+**Context.** The upcoming-event reminder (ADR-094 `Upcoming` key) rings "N DAYS before" at
+09:00 — a date-level nudge. A venue owner also wants a minute-level one on the event day:
+"Wedding - Meera starts at 5:30 PM" an hour before, regardless of style. That needs an alarm
+at an arbitrary wall-clock time, which on Android 12+ is EXACT only with the
+`SCHEDULE_EXACT_ALARM` special permission (`USE_EXACT_ALARM` is reserved for alarm-clock /
+calendar apps and is NOT appropriate here). The permission is denied by default on Android
+14+ for apps targeting 33+, and may be revoked at any time.
+
+**Decision.**
+
+1. **Pure planner.** `PreEventReminderPlanner` (`domain/`): a booking qualifies iff it has
+   a `startTime`, is live and non-cancelled, and has not started; the trigger is
+   `start − lead`, clamped to `now + 1 s` when the lead window has already begun (a booking
+   created 30 min before its start with a 1 h lead rings at once — the user still has until
+   the start). **Marker types (Lagan/Tilak) are included** — a marker is an event worth being
+   reminded of, consistent with the upcoming reminder. Presets 15 / 30 / 60 / 120 / 180
+   minutes plus Custom… (1..1440). The planning HORIZON is 7 days (`horizonDates(today)`),
+   walked with the existing `bookingsStartingOn` per date — no new DAO/repository method.
+2. **Ledger key `PreEvent(bookingId, startDateTime, leadMinutes)`** (wire
+   `preevent|<id>|<yyyy-MM-ddTHH:mm>|<lead>`). Any date/time edit or lead change is a NEW key
+   and fires again; an unchanged booking fires at most once. `keepUntil` = the start date.
+   Same lifecycle as every ADR-094 key: SCHEDULED → FIRED → ACKED (swipe/tap/view/dismiss) /
+   SNOOZED (presets, `ReminderSnoozer`; `refire` re-validates with
+   `PreEventReminderPlanner.stillRelevant` — started/cancelled/deleted/re-timed → dropped).
+   Tap deep-links to THAT booking's card via the ADR-098 `BookingDeepLink`; the notification
+   id is `preEventNotificationId(bookingId)` so it coexists in the shade with the same
+   booking's "in N days" reminder.
+3. **Engine pass = reconcile + arm** (`ReminderEngine.runPreEventReminders`, per business,
+   gated on `booking.view` like upcoming reminders — ADR-095). Reconcile: every SCHEDULED
+   `PreEvent` entry whose plan no longer holds (reminder switched off, grant lost, booking
+   gone / cancelled / un-timed / re-timed / lead changed / started) has its alarm cancelled
+   and the entry dropped — "cancelled or deleted → cancelled". Arm: each planned booking whose
+   key is not FIRED/ACKED/SNOOZED is (re-)armed idempotently and recorded SCHEDULED. **One
+   `PendingIntent` per booking** (`PreEventReminderAlarmReceiver.requestCode = "preevent:"+id`
+   — distinct from the upcoming popup's `id.hashCode()`), so a re-key REPLACES the stale
+   alarm instead of ringing next to it. Only the ledger key rides in the intent; style, sound,
+   text and permission are resolved AT FIRE TIME (`ReminderEngine.firePreEvent`: key must
+   still be the current plan — enabled, same lead, same start, member still has view — else
+   swallowed and forgotten), because the alarm may have been armed days earlier. All three
+   styles arm the alarm (unlike the upcoming reminder, where NOTIFICATION posts at pass
+   time): the receiver posts through `BookingNotifier.postPreEventReminder`, which branches
+   on the style exactly like the other kinds (plain / full-screen-intent + insistent sound /
+   direct takeover, ADR-072). Body: `booking.reminder.pre_event_starts_at` ("Starts at
+   {time}", formatted through `FormatLocale.default()`, ADR-110) — true whether the alarm
+   rang on time or late.
+4. **Exact when permitted, inexact otherwise — never a crash (§6).** The shared
+   `AlarmManager.setExactOrInexact` already degrades to `set()`. New `ExactAlarmGate`
+   (function type; `system(context)` reads `canScheduleExactAlarms()` on API 31+) lets the
+   engine KNOW it degraded. Settings shows the existing exact-alarm status row for the
+   NOTIFICATION style too while this reminder is on, plus a "may be a few minutes late" hint
+   under the section (`ReminderPermissionsStatus.preEventInexact`). New
+   `ExactAlarmPermissionReceiver` listens for
+   `ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED` and runs a pass, so every
+   SCHEDULED entry is re-armed exactly the moment the grant arrives. Reboot / app update:
+   the existing `ReminderBootReceiver` pass re-arms (SCHEDULED entries survive in the ledger).
+5. **Default ON, ask for the permission only when it is actually needed.** The owner's
+   wording implies on-by-default (`booking_pre_event_enabled` = true,
+   `booking_pre_event_lead_minutes` = 60 — per device like every reminder pref, shared
+   DataStore key contract extended). A permission dialog on install for a feature with no
+   data yet would be noise, so: the pass sets `booking_pre_event_exact_prompt_pending` only
+   when it armed a pre-event alarm INEXACTLY for a timed booking inside the 7-day horizon
+   (`PreEventReminderPlanner.needsExactAlarms`), and clears it once exact alarms are
+   permitted. `ExactAlarmPromptHost` on the Booking tab (the screen a user actually visits)
+   shows the rationale ONCE per device (`…_exact_prompt_shown`; pure
+   `ExactAlarmPromptPolicy`), Allow deep-links to `ACTION_REQUEST_SCHEDULE_EXACT_ALARM`,
+   Cancel changes nothing. Settings → Booking reminders shows the SAME dialog when the user
+   switches the reminder ON without the grant (`promptExactAlarmOnEnable`), and its status
+   row keeps offering the fix forever. The dialog text lives in the booking namespace
+   (`booking.reminder.exact_alarm_title/_body`) so both features reference one copy; the
+   button reuses `settings.reminders.permission_fix` ("Allow").
+6. **Settings changes re-plan at once.** `PreEventPrefsReplanner` (singleton, started on the
+   process's first ON_START from `BookingReminderStartupInitializer` — the Hilt graph exists
+   by then, unlike the ContentProvider-time `create()`) collects (enabled, lead) and runs a
+   pass on change, so toggling or picking a preset re-arms/cancels without waiting for the
+   next sync or 09:00 run.
+7. **Settings UI** (`ReminderSettingsScreen`, between lead days and style): section "Before
+   the event starts", switch "Remind before the start time" with the no-time/marker
+   supporting line, and — only while on (hide, don't grey) — "How long before" chips
+   (`settings.reminders.pre_event_lead_minutes/_hours` plurals; whole hours read as hours),
+   Custom… minutes dialog, the inexact hint. Guide: new android-only task
+   `settings/pre_event_reminder` ("Get a reminder 1 hour before an event starts" /
+   "Event ke 1 ghante pehle reminder paayein").
+
+**Rejected alternatives.** `USE_EXACT_ALARM` (policy-reserved for alarm/calendar apps; a
+booking app asking for it risks Play rejection). A WorkManager job instead of an alarm
+(minute precision is not guaranteed; Doze defers it). Carrying style/sound in the alarm intent
+like the 09:00 popup does (that alarm is armed the morning it fires; this one may be armed a
+week earlier — stale style was observed in design review). A separate "arm in app" prompt on
+install (rejected by the "don't nag" rule above). A new `bookingsStartingBetween` DAO method
+(seven indexed point queries per business per pass are cheap and keep the frozen contract
+untouched).
+
+**Consequences.** `ReminderEngine` gains an `exactAlarms: ExactAlarmGate` constructor
+parameter (defaulted; Hilt uses the secondary `@Inject` constructor — tests build the engine
+with a stub gate). `ReminderReceiverDependencies` exposes `preEventReplanner()`.
+`UpcomingReminderPrefs` / `DeviceSettings` gain the two pre-event fields;
+`ReminderPermissionsStatus.rows` gains `preEventEnabled`. Manifest: two receivers
+(`PreEventReminderAlarmReceiver`, exported `ExactAlarmPermissionReceiver` with the system
+action filter). Tests: `PreEventReminderPlannerTest` (trigger math per preset, no-time
+skipped, started skipped, in-window → now+1 s, horizon, sort, `stillRelevant` matrix,
+`needsExactAlarms`), `ReminderLedgerKeyTest` (round-trip, re-key on each field, no collision
+with Upcoming), `ReminderEnginePreEventTest` (Robolectric: exact alarm at start−1 h, lead
+change re-keys + cancels stale, no-time / beyond-horizon / viewer-less skipped, marker
+included, idempotent re-arm, FIRED/ACKED never re-armed, cancelled/deleted/switched-off
+disarm, edit re-keys, inexact + prompt flag without the grant, no flag without a timed
+booking, grant-later pass clears flag and re-arms exactly, fire posts once per style and
+records FIRED, stale fire swallowed, snooze re-fires once and drops after start),
+`ReminderPermissionsStatusTest` + `ReminderSettingsViewModelTest` (menu side). e2e
+`PreEventReminderEn/HiTest`: timed booking → pass arms → the REAL alarm rings (exact app-op
+granted via `appops`) → notification text "Starts at {time}" in the run's locale → tap opens
+the card → key ACKED; an un-timed booking gets no key. Release v0.26.0.

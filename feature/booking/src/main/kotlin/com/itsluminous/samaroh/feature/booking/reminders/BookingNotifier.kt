@@ -40,6 +40,9 @@ class BookingNotifier
             const val CHANNEL_UPCOMING = "booking_upcoming_reminders"
             const val PAYMENT_NOTIFICATION_TAG = "booking_payment"
             const val UPCOMING_NOTIFICATION_TAG = "booking_upcoming"
+
+            /** Pre-event notification id (ADR-111) — distinct from the upcoming reminder's `bookingId.hashCode()`. */
+            fun preEventNotificationId(bookingId: String): Int = PreEventReminderAlarmReceiver.requestCode(bookingId)
         }
 
         private fun canNotify(): Boolean =
@@ -372,6 +375,65 @@ class BookingNotifier
             if (takeover.pathFor(style) == FullScreenLaunchPolicy.LaunchPath.DIRECT_ACTIVITY) {
                 takeover.launch(activityIntent)
             }
+        }
+
+        /**
+         * Pre-event reminder (ADR-111): "{event} - {customer}" / "Starts at {time}", rung by
+         * [PreEventReminderAlarmReceiver] at `start − lead`. Travels the SAME style
+         * pipeline as the upcoming-event reminder — plain notification, or the alarm-style
+         * full-screen notification (+ direct takeover for the ALWAYS style) — on the
+         * upcoming channel, with its own notification id so it can sit in the shade next
+         * to the same booking's "in N days" reminder.
+         */
+        @SuppressLint("MissingPermission") // guarded by canNotify()
+        fun postPreEventReminder(
+            bookingId: String,
+            title: String,
+            body: String,
+            soundUri: String?,
+            style: ReminderStyle,
+            ledgerKey: ReminderLedgerKey.PreEvent,
+            businessId: String?,
+        ) {
+            if (!canNotify()) return
+            val notificationId = preEventNotificationId(bookingId)
+            val path = takeover.pathFor(style)
+            val fullScreen = path != FullScreenLaunchPolicy.LaunchPath.NOTIFICATION_ONLY
+            val fullScreenSound = if (fullScreen) ReminderSoundPolicy.effectiveSoundUri(soundUri).toString() else null
+            val popupIntent =
+                FullScreenReminderActivity.intent(
+                    context,
+                    bookingId,
+                    title,
+                    body,
+                    soundUri = fullScreenSound,
+                    notificationTag = UPCOMING_NOTIFICATION_TAG,
+                    notificationId = notificationId,
+                    ledgerKey = ledgerKey,
+                    businessId = businessId,
+                )
+            val notification =
+                NotificationCompat
+                    .Builder(context, ensureUpcomingChannel(fullScreenSound))
+                    .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setContentIntent(openBookingIntent(bookingId, businessId, ledgerKey, UPCOMING_NOTIFICATION_TAG, notificationId))
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(true) // a re-post (snooze re-fire) updates silently (ADR-024)
+                    .applyAck(ledgerKey)
+                    .applySnoozeAction(ledgerKey, UPCOMING_NOTIFICATION_TAG, notificationId)
+                    .applyFullScreenStyle(enabled = fullScreen, popupIntent = popupIntent, requestCode = notificationId)
+                    .build()
+                    .applyInsistent(ReminderRepeatPolicy.insistent(style))
+            NotificationManagerCompat.from(context).notify(UPCOMING_NOTIFICATION_TAG, notificationId, notification)
+            if (path == FullScreenLaunchPolicy.LaunchPath.DIRECT_ACTIVITY) {
+                takeover.launch(popupIntent)
+            }
+        }
+
+        fun cancelPreEventReminder(bookingId: String) {
+            NotificationManagerCompat.from(context).cancel(UPCOMING_NOTIFICATION_TAG, preEventNotificationId(bookingId))
         }
 
         /** "in N days" — or "Today" when a snoozed reminder re-fires on the event day (ADR-094). */

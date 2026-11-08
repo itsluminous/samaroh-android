@@ -76,4 +76,35 @@ class ReminderSettingsViewModelTest {
 
             assertThat(preferences.settings.first().reminderStyle).isEqualTo(ReminderStyle.FULLSCREEN)
         }
+
+    @Test
+    fun `pre-event reminder defaults to ON, 1 hour before (ADR-111)`() =
+        runTest(dispatcherRule.dispatcher) {
+            val settings = preferences.settings.first()
+            assertThat(settings.preEventReminderEnabled).isTrue()
+            assertThat(settings.preEventLeadMinutes).isEqualTo(60)
+        }
+
+    @Test
+    fun `pre-event toggle and lead land in the shared DataStore the engine reads`() =
+        runTest(dispatcherRule.dispatcher) {
+            viewModel.setPreEventReminderEnabled(false)
+            viewModel.setPreEventLeadMinutes(30)
+
+            val settings = preferences.settings.first()
+            assertThat(settings.preEventReminderEnabled).isFalse()
+            assertThat(settings.preEventLeadMinutes).isEqualTo(30)
+        }
+
+    @Test
+    fun `pre-event lead rejects zero, negatives and more than a day`() =
+        runTest(dispatcherRule.dispatcher) {
+            viewModel.setPreEventLeadMinutes(0)
+            viewModel.setPreEventLeadMinutes(-5)
+            viewModel.setPreEventLeadMinutes(SettingsPreferencesDataSource.MAX_PRE_EVENT_LEAD_MINUTES + 1)
+            assertThat(preferences.settings.first().preEventLeadMinutes).isEqualTo(60)
+
+            viewModel.setPreEventLeadMinutes(SettingsPreferencesDataSource.MAX_PRE_EVENT_LEAD_MINUTES)
+            assertThat(preferences.settings.first().preEventLeadMinutes).isEqualTo(SettingsPreferencesDataSource.MAX_PRE_EVENT_LEAD_MINUTES)
+        }
 }

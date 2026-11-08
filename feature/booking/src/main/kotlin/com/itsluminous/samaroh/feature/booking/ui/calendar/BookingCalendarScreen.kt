@@ -73,6 +73,7 @@ import com.itsluminous.samaroh.feature.booking.domain.EventTypeCatalog
 import com.itsluminous.samaroh.feature.booking.domain.EventsAgenda
 import com.itsluminous.samaroh.feature.booking.domain.canReceivePaymentReminders
 import com.itsluminous.samaroh.feature.booking.reminders.BookingReminderWorker
+import com.itsluminous.samaroh.feature.booking.reminders.ExactAlarmPromptHost
 import com.itsluminous.samaroh.feature.booking.share.BookingShare
 import com.itsluminous.samaroh.feature.booking.ui.currentLocale
 import com.itsluminous.samaroh.feature.booking.ui.eventTypeLabel
@@ -449,6 +450,10 @@ fun BookingCalendarScreen(
     }
 
     // ---- overlays ----
+
+    // One-time exact-alarm rationale for the pre-event reminder (ADR-111): appears only
+    // once a timed booking inside the planning window had to be armed inexactly.
+    ExactAlarmPromptHost()
 
     if (monthPicker) {
         MonthPickerDialog(

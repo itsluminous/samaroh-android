@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.itsluminous.samaroh.core.designsystem.component.ChipRow
 import com.itsluminous.samaroh.core.i18n.R
 import com.itsluminous.samaroh.feature.menu.data.ReminderStyle
+import com.itsluminous.samaroh.feature.menu.data.SettingsPreferencesDataSource
 import com.itsluminous.samaroh.feature.menu.domain.ReminderPermissionsStatus
 import com.itsluminous.samaroh.feature.menu.ui.MenuScreenScaffold
 
@@ -68,6 +70,8 @@ fun ReminderSettingsScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var showCustomDialog by rememberSaveable { mutableStateOf(false) }
+    var showPreEventCustomDialog by rememberSaveable { mutableStateOf(false) }
+    var showExactAlarmDialog by rememberSaveable { mutableStateOf(false) }
     var showFsiBlockedDialog by rememberSaveable { mutableStateOf(false) }
     var showOverlayDialog by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
@@ -149,6 +153,66 @@ fun ReminderSettingsScreen(
             )
         }
         HorizontalDivider(modifier = Modifier.padding(top = 16.dp))
+
+        // Pre-event reminder (ADR-111): N minutes before a timed booking's START TIME.
+        // On by default; the chips only show while it is on (hide, don't grey).
+        Text(
+            text = stringResource(R.string.settings_reminders_pre_event_title),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(16.dp),
+        )
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_reminders_pre_event_toggle)) },
+            supportingContent = { Text(stringResource(R.string.settings_reminders_pre_event_toggle_desc)) },
+            trailingContent = {
+                Switch(
+                    checked = current.preEventReminderEnabled,
+                    onCheckedChange = { enabled ->
+                        viewModel.setPreEventReminderEnabled(enabled)
+                        // Contextual ask (spec §6): turning the minute-precise reminder ON is
+                        // the moment to explain the exact-alarm grant. Denial changes nothing.
+                        if (enabled &&
+                            ReminderPermissionsStatus.promptExactAlarmOnEnable(Build.VERSION.SDK_INT, canScheduleExactAlarms)
+                        ) {
+                            showExactAlarmDialog = true
+                        }
+                    },
+                )
+            },
+            modifier = Modifier.clickable { viewModel.setPreEventReminderEnabled(!current.preEventReminderEnabled) },
+        )
+        if (current.preEventReminderEnabled) {
+            Text(
+                text = stringResource(R.string.settings_reminders_pre_event_lead_title),
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            ChipRow(contentPadding = PaddingValues(horizontal = 16.dp)) {
+                val options =
+                    (SettingsPreferencesDataSource.PRE_EVENT_LEAD_PRESETS + current.preEventLeadMinutes).distinct().sorted()
+                for (minutes in options) {
+                    FilterChip(
+                        selected = minutes == current.preEventLeadMinutes,
+                        onClick = { viewModel.setPreEventLeadMinutes(minutes) },
+                        label = { Text(leadMinutesLabel(minutes)) },
+                    )
+                }
+                FilterChip(
+                    selected = false,
+                    onClick = { showPreEventCustomDialog = true },
+                    label = { Text(stringResource(R.string.settings_reminders_custom)) },
+                )
+            }
+            if (ReminderPermissionsStatus.preEventInexact(Build.VERSION.SDK_INT, true, canScheduleExactAlarms)) {
+                Text(
+                    text = stringResource(R.string.settings_reminders_pre_event_inexact_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
 
         // Style selector + Test (ADR-045): the button fires a sample reminder through
         // the REAL pipeline with the chosen style + sound. If the full-screen style is
@@ -253,6 +317,7 @@ fun ReminderSettingsScreen(
                 canUseFullScreenIntent = canUseFullScreenIntent,
                 canScheduleExactAlarms = canScheduleExactAlarms,
                 canDrawOverlays = canDrawOverlays,
+                preEventEnabled = current.preEventReminderEnabled,
             ).forEach { rowState ->
                 PermissionStatusRow(
                     state = rowState,
@@ -342,6 +407,70 @@ fun ReminderSettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showFsiBlockedDialog = false }) {
+                    Text(stringResource(R.string.common_action_cancel))
+                }
+            },
+        )
+    }
+
+    // Exact-alarm rationale (ADR-111): the pre-event reminder was switched on without the
+    // Android 12+ grant — explain, then deep-link to the system "Alarms & reminders" page.
+    if (showExactAlarmDialog) {
+        AlertDialog(
+            onDismissRequest = { showExactAlarmDialog = false },
+            title = { Text(stringResource(R.string.booking_reminder_exact_alarm_title)) },
+            text = { Text(stringResource(R.string.booking_reminder_exact_alarm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExactAlarmDialog = false
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            context.startActivity(
+                                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                                    .setData(Uri.fromParts("package", context.packageName, null)),
+                            )
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_reminders_permission_fix))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExactAlarmDialog = false }) {
+                    Text(stringResource(R.string.common_action_cancel))
+                }
+            },
+        )
+    }
+
+    if (showPreEventCustomDialog) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showPreEventCustomDialog = false },
+            title = { Text(stringResource(R.string.settings_reminders_custom)) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.filter(Char::isDigit).take(4) },
+                    label = { Text(stringResource(R.string.settings_reminders_pre_event_custom_minutes_label)) },
+                    keyboardOptions =
+                        androidx.compose.foundation.text
+                            .KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        text.toIntOrNull()?.let(viewModel::setPreEventLeadMinutes)
+                        showPreEventCustomDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.common_action_add))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPreEventCustomDialog = false }) {
                     Text(stringResource(R.string.common_action_cancel))
                 }
             },
@@ -473,6 +602,16 @@ private fun PermissionStatusRow(
             },
     )
 }
+
+/** "15 minutes before" / "1 hour before" — whole hours read as hours, anything else as minutes. */
+@Composable
+private fun leadMinutesLabel(minutes: Int): String =
+    if (minutes % 60 == 0) {
+        val hours = minutes / 60
+        pluralStringResource(R.plurals.settings_reminders_pre_event_lead_hours, hours, hours)
+    } else {
+        pluralStringResource(R.plurals.settings_reminders_pre_event_lead_minutes, minutes, minutes)
+    }
 
 @Composable
 private fun soundLabel(uri: String?): String {

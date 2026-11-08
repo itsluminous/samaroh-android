@@ -61,6 +61,17 @@ class ReminderSettingsViewModel
             viewModelScope.launch { preferences.setReminderStyle(style) }
         }
 
+        /** Pre-event reminder on/off (ADR-111) — per device like every other reminder pref. */
+        fun setPreEventReminderEnabled(enabled: Boolean) {
+            viewModelScope.launch { preferences.setPreEventReminderEnabled(enabled) }
+        }
+
+        /** Lead minutes before the start time; out-of-range values are ignored (1..24 h). */
+        fun setPreEventLeadMinutes(minutes: Int) {
+            if (minutes < 1 || minutes > SettingsPreferencesDataSource.MAX_PRE_EVENT_LEAD_MINUTES) return
+            viewModelScope.launch { preferences.setPreEventLeadMinutes(minutes) }
+        }
+
         fun setSoundUri(uri: String?) {
             viewModelScope.launch { preferences.setReminderSoundUri(uri) }
         }

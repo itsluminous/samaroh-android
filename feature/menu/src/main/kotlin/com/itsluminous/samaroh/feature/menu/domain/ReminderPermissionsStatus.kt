@@ -40,7 +40,8 @@ object ReminderPermissionsStatus {
      * appear while EITHER full-screen style is selected AND the device's API level
      * actually gates them; the overlay row appears only for the ALWAYS style (ADR-072),
      * which is the only style whose behaviour that grant changes — so picking it shows
-     * BOTH grants it depends on.
+     * BOTH grants it depends on. The exact-alarm row ALSO shows while the pre-event
+     * reminder is on (ADR-111): it rings at `start − lead` in every style.
      */
     fun rows(
         sdkInt: Int,
@@ -49,17 +50,38 @@ object ReminderPermissionsStatus {
         canUseFullScreenIntent: Boolean,
         canScheduleExactAlarms: Boolean,
         canDrawOverlays: Boolean,
+        preEventEnabled: Boolean = false,
     ): List<RowState> =
         buildList {
             add(RowState(Row.NOTIFICATIONS, granted = notificationsEnabled))
             if (style == ReminderStyle.FULLSCREEN_ALWAYS) {
                 add(RowState(Row.OVERLAY, granted = canDrawOverlays))
             }
-            if (style == ReminderStyle.FULLSCREEN || style == ReminderStyle.FULLSCREEN_ALWAYS) {
-                if (sdkInt >= 34) add(RowState(Row.FULL_SCREEN, granted = canUseFullScreenIntent))
-                if (sdkInt >= 31) add(RowState(Row.EXACT_ALARM, granted = canScheduleExactAlarms))
-            }
+            val fullScreen = style == ReminderStyle.FULLSCREEN || style == ReminderStyle.FULLSCREEN_ALWAYS
+            if (fullScreen && sdkInt >= 34) add(RowState(Row.FULL_SCREEN, granted = canUseFullScreenIntent))
+            if ((fullScreen || preEventEnabled) && sdkInt >= 31) add(RowState(Row.EXACT_ALARM, granted = canScheduleExactAlarms))
         }
+
+    /**
+     * Whether the pre-event section shows its "may be a few minutes late" hint (ADR-111):
+     * the reminder is on but Android 12+ exact alarms are not permitted. Below API 31 the
+     * grant does not exist and alarms are always exact.
+     */
+    fun preEventInexact(
+        sdkInt: Int,
+        preEventEnabled: Boolean,
+        canScheduleExactAlarms: Boolean,
+    ): Boolean = preEventEnabled && sdkInt >= 31 && !canScheduleExactAlarms
+
+    /**
+     * Whether switching the pre-event reminder ON should show the exact-alarm rationale
+     * dialog (ADR-111): only on API 31+ while the grant is missing. Denial changes nothing
+     * — the reminder stays on and falls back to an inexact alarm.
+     */
+    fun promptExactAlarmOnEnable(
+        sdkInt: Int,
+        canScheduleExactAlarms: Boolean,
+    ): Boolean = sdkInt >= 31 && !canScheduleExactAlarms
 
     /**
      * Whether opening a reminder-relevant surface should fire the CONTEXTUAL

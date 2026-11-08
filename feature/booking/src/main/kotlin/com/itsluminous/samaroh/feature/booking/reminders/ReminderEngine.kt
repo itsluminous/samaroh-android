@@ -5,6 +5,8 @@ import com.itsluminous.samaroh.core.data.repository.BookingRepository
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.repository.EventTypeRepository
 import com.itsluminous.samaroh.core.data.sync.ReplicaIntegrity
+import com.itsluminous.samaroh.core.i18n.FormatLocale
+import com.itsluminous.samaroh.core.i18n.R
 import com.itsluminous.samaroh.core.model.Booking
 import com.itsluminous.samaroh.core.model.EventTypeKinds
 import com.itsluminous.samaroh.core.model.PaymentReminder
@@ -16,6 +18,7 @@ import com.itsluminous.samaroh.feature.booking.domain.BookingActorProvider
 import com.itsluminous.samaroh.feature.booking.domain.DueCalculator
 import com.itsluminous.samaroh.feature.booking.domain.EventTypeCatalog
 import com.itsluminous.samaroh.feature.booking.domain.PaymentReminderPlanner
+import com.itsluminous.samaroh.feature.booking.domain.PreEventReminderPlanner
 import com.itsluminous.samaroh.feature.booking.domain.TentativeFollowUpPlanner
 import com.itsluminous.samaroh.feature.booking.domain.UpcomingReminderPlanner
 import com.itsluminous.samaroh.feature.booking.domain.canReceiveFollowUps
@@ -25,6 +28,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import java.time.Clock
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import javax.inject.Inject
@@ -66,9 +72,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class ReminderEngine
-    @Inject
     constructor(
-        @ApplicationContext private val context: Context,
+        private val context: Context,
         private val bookingRepository: BookingRepository,
         private val businessRepository: BusinessRepository,
         private val eventTypeRepository: EventTypeRepository,
@@ -80,10 +85,42 @@ class ReminderEngine
         private val snoozer: ReminderSnoozer,
         private val actorProvider: BookingActorProvider,
         private val clock: Clock,
+        private val exactAlarms: ExactAlarmGate = ExactAlarmGate.system(context),
     ) {
+        @Inject
+        constructor(
+            @ApplicationContext context: Context,
+            bookingRepository: BookingRepository,
+            businessRepository: BusinessRepository,
+            eventTypeRepository: EventTypeRepository,
+            eventTypes: EventTypeCatalog,
+            notifier: BookingNotifier,
+            prefs: BookingReminderPrefs,
+            replicaIntegrity: ReplicaIntegrity,
+            ledger: ReminderLedger,
+            snoozer: ReminderSnoozer,
+            actorProvider: BookingActorProvider,
+            clock: Clock,
+        ) : this(
+            context,
+            bookingRepository,
+            businessRepository,
+            eventTypeRepository,
+            eventTypes,
+            notifier,
+            prefs,
+            replicaIntegrity,
+            ledger,
+            snoozer,
+            actorProvider,
+            clock,
+            ExactAlarmGate.system(context),
+        )
+
         suspend fun runDailyPass() {
             val today = LocalDate.now(clock)
             ledger.prune(today)
+            preEventNeedsExactPrompt = false
             // Style/sound resolved ONCE at fire time and honored by EVERY reminder kind
             // (ADR-045) — payment, follow-up and upcoming alike.
             val settings = prefs.current()
@@ -100,8 +137,15 @@ class ReminderEngine
                     if (actor.canReceiveFollowUps) runFollowUpReminders(business.id, today, settings)
                 }
                 if (actor.canReceiveUpcomingReminders) runUpcomingReminders(business.id, today, settings)
+                // Pre-event reminders (ADR-111) follow the same `booking.view` gate; a member
+                // without it gets its stale alarms disarmed like a switched-off setting.
+                runPreEventReminders(business.id, today, settings, enabled = actor.canReceiveUpcomingReminders)
             }
+            prefs.setExactPromptPending(preEventNeedsExactPrompt)
         }
+
+        /** Set by [runPreEventReminders] when a timed booking inside the horizon was armed INEXACTLY. */
+        private var preEventNeedsExactPrompt = false
 
         /**
          * Snooze re-fire (ADR-094): re-validate the reminder against CURRENT state — a
@@ -140,6 +184,16 @@ class ReminderEngine
                             )
                     }
                     ledger.mark(key, ReminderFireState.FIRED, keepUntil = booking.startDate)
+                }
+
+                is ReminderLedgerKey.PreEvent -> {
+                    val booking = bookingRepository.booking(key.bookingId)
+                    val relevant = PreEventReminderPlanner.stillRelevant(booking, key.startDateTime, clock.instant(), zone())
+                    if (!relevant || actor?.canReceiveUpcomingReminders != true) {
+                        ledger.remove(key)
+                        return
+                    }
+                    postPreEvent(checkNotNull(booking), key, settings)
                 }
 
                 is ReminderLedgerKey.Row -> {
@@ -368,6 +422,125 @@ class ReminderEngine
                 }
             }
         }
+
+        /**
+         * Pre-event reminders (ADR-111): one exact alarm per timed booking inside the
+         * [PreEventReminderPlanner.HORIZON_DAYS] window at `start − lead`. The alarm
+         * intent only carries the ledger key; everything else is resolved at fire time.
+         * Two steps per business:
+         * 1. RECONCILE — every SCHEDULED pre-event entry whose plan no longer holds (reminder
+         *    switched off / member lost `booking.view`, booking gone, cancelled, un-timed,
+         *    date-time edited, lead changed, already started) has its alarm cancelled and
+         *    its entry dropped — "cancelled/deleted → cancelled".
+         * 2. ARM — each planned booking whose key is not FIRED/ACKED/SNOOZED is (re-)armed
+         *    idempotently (same per-booking PendingIntent) and recorded SCHEDULED.
+         * When exact alarms are not permitted the alarm is armed inexactly (never a crash,
+         * §6) and the pass flags that the permission is now worth asking for — only if a
+         * timed booking is actually in the window (never on a fresh install).
+         */
+        private suspend fun runPreEventReminders(
+            businessId: String,
+            today: LocalDate,
+            settings: UpcomingReminderPrefs,
+            enabled: Boolean,
+        ) {
+            val now = clock.instant()
+            val zone = zone()
+            val active = enabled && settings.preEventEnabled
+            val bookings =
+                if (active) {
+                    PreEventReminderPlanner.horizonDates(today).flatMap { bookingRepository.bookingsStartingOn(businessId, it) }
+                } else {
+                    emptyList()
+                }
+            val plan = PreEventReminderPlanner.plan(bookings, settings.preEventLeadMinutes, now, zone)
+            val planned = plan.associateBy { it.booking.id }
+
+            // 1. reconcile
+            for ((key, entry) in ledger.all()) {
+                if (key !is ReminderLedgerKey.PreEvent || entry.state != ReminderFireState.SCHEDULED) continue
+                val booking = bookingRepository.booking(key.bookingId)
+                if (booking == null) {
+                    // Deleted outright (or never synced here): nothing to ring for.
+                    dropPreEvent(key)
+                    continue
+                }
+                if (booking.businessId != businessId) continue
+                val current = planned[key.bookingId]
+                val stillPlanned =
+                    current != null && current.startDateTime == key.startDateTime && current.leadMinutes == key.leadMinutes
+                if (!stillPlanned) dropPreEvent(key)
+            }
+            if (!active) return
+
+            // 2. arm
+            val canExact = exactAlarms.canScheduleExact()
+            if (!canExact && PreEventReminderPlanner.needsExactAlarms(bookings, now, zone)) preEventNeedsExactPrompt = true
+            for (item in plan) {
+                val key = ReminderLedgerKey.PreEvent(item.booking.id, item.startDateTime, item.leadMinutes)
+                if (ledger.entry(key)?.blocksPlanning == true) continue
+                PreEventReminderAlarmReceiver.schedule(context, key, item.triggerAtMillis)
+                ledger.mark(key, ReminderFireState.SCHEDULED, keepUntil = item.booking.startDate)
+            }
+        }
+
+        private suspend fun dropPreEvent(key: ReminderLedgerKey.PreEvent) {
+            PreEventReminderAlarmReceiver.cancel(context, key.bookingId)
+            ledger.remove(key)
+        }
+
+        /**
+         * The pre-event alarm rang ([PreEventReminderAlarmReceiver]). Re-validate against
+         * CURRENT state — the alarm may be days old: reminder still on, booking live and
+         * unchanged, not started, member still allowed — then post through the style
+         * pipeline and record FIRED so no pass re-arms this key.
+         */
+        suspend fun firePreEvent(key: ReminderLedgerKey.PreEvent) {
+            val entry = ledger.entry(key)
+            if (entry != null && entry.blocksPlanning) return
+            val settings = prefs.current()
+            val booking = bookingRepository.booking(key.bookingId)
+            val actor = booking?.let { actorFor(it.businessId) }
+            val relevant =
+                settings.preEventEnabled &&
+                    key.leadMinutes == settings.preEventLeadMinutes &&
+                    PreEventReminderPlanner.stillRelevant(booking, key.startDateTime, clock.instant(), zone()) &&
+                    actor?.canReceiveUpcomingReminders == true
+            if (!relevant) {
+                ledger.remove(key)
+                return
+            }
+            postPreEvent(checkNotNull(booking), key, settings)
+        }
+
+        private suspend fun postPreEvent(
+            booking: Booking,
+            key: ReminderLedgerKey.PreEvent,
+            settings: UpcomingReminderPrefs,
+        ) {
+            notifier.postPreEventReminder(
+                bookingId = booking.id,
+                title = upcomingTitle(booking),
+                body = preEventBody(key),
+                soundUri = settings.soundUri,
+                style = settings.style,
+                ledgerKey = key,
+                businessId = booking.businessId,
+            )
+            ledger.mark(key, ReminderFireState.FIRED, keepUntil = booking.startDate)
+        }
+
+        /** "Starts at 5:30 PM" — the time in the app's formatting locale (Hinglish → en-IN, ADR-110). */
+        private fun preEventBody(key: ReminderLedgerKey.PreEvent): String {
+            val time =
+                key.startDateTime.toLocalTime().format(
+                    DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(FormatLocale.default()),
+                )
+            return context.getString(R.string.booking_reminder_pre_event_starts_at, time)
+        }
+
+        /** Wall-clock math is in the DEVICE zone — the injected [clock] is UTC (ADR-094 §3). */
+        private fun zone(): ZoneId = ZoneId.systemDefault()
 
         private fun upcomingTitle(booking: Booking): String {
             val label = eventTypes.labelFor(booking.eventType, context::getString)

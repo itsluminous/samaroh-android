@@ -8,6 +8,7 @@ import com.itsluminous.samaroh.core.data.session.CurrentUserProvider
 import com.itsluminous.samaroh.core.data.settings.SettingsDataStore
 import kotlinx.coroutines.flow.first
 import java.time.LocalDate
+import java.time.LocalDateTime
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -17,7 +18,10 @@ import javax.inject.Singleton
  *   offset AND the start date, so editing the booking's dates (or changing the lead-day
  *   setting) yields a fresh key that fires again, while an unchanged booking never does;
  * - [Row]: a persisted payment / follow-up reminder row — keyed on its id (a chained
- *   successor row is a new key and fires anew).
+ *   successor row is a new key and fires anew);
+ * - [PreEvent]: the "N minutes before the start TIME" reminder (ADR-111) — keyed on the
+ *   booking, its start date-time AND the lead minutes, so a date/time edit or a changed
+ *   lead setting re-fires while an unchanged booking never does.
  *
  * The wire form ([encode]/[decode]) rides in intents and DataStore keys.
  */
@@ -36,10 +40,20 @@ sealed interface ReminderLedgerKey {
         val followUp: Boolean,
     ) : ReminderLedgerKey
 
+    data class PreEvent(
+        override val bookingId: String,
+        /** The booking's start date + start time in the DEVICE zone (wall clock, no offset). */
+        val startDateTime: LocalDateTime,
+        val leadMinutes: Int,
+    ) : ReminderLedgerKey {
+        val startDate: LocalDate get() = startDateTime.toLocalDate()
+    }
+
     fun encode(): String =
         when (this) {
             is Upcoming -> listOf(UPCOMING, bookingId, daysAway.toString(), startDate.toString()).joinToString(SEP)
             is Row -> listOf(if (followUp) FOLLOW_UP else PAYMENT, reminderId, bookingId).joinToString(SEP)
+            is PreEvent -> listOf(PRE_EVENT, bookingId, startDateTime.toString(), leadMinutes.toString()).joinToString(SEP)
         }
 
     companion object {
@@ -47,6 +61,7 @@ sealed interface ReminderLedgerKey {
         private const val UPCOMING = "upcoming"
         private const val PAYMENT = "payment"
         private const val FOLLOW_UP = "followup"
+        private const val PRE_EVENT = "preevent"
 
         fun decode(wire: String?): ReminderLedgerKey? {
             val parts = wire?.split(SEP) ?: return null
@@ -55,6 +70,7 @@ sealed interface ReminderLedgerKey {
                     UPCOMING -> Upcoming(parts[1], parts[2].toInt(), LocalDate.parse(parts[3]))
                     PAYMENT -> Row(parts[1], parts[2], followUp = false)
                     FOLLOW_UP -> Row(parts[1], parts[2], followUp = true)
+                    PRE_EVENT -> PreEvent(parts[1], LocalDateTime.parse(parts[2]), parts[3].toInt())
                     else -> null
                 }
             }.getOrNull()

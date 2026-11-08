@@ -27,6 +27,9 @@ interface ReminderReceiverDependencies {
 
     /** Pending reminder deep link (ADR-098) — read by the booking feature host. */
     fun deepLinks(): BookingDeepLinkHolder
+
+    /** Settings-change re-planning of pre-event alarms (ADR-111), started on first ON_START. */
+    fun preEventReplanner(): PreEventPrefsReplanner
 }
 
 /**

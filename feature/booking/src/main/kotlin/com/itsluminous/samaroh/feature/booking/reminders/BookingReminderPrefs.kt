@@ -2,6 +2,9 @@ package com.itsluminous.samaroh.feature.booking.reminders
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.itsluminous.samaroh.core.data.settings.SettingsDataStore
@@ -18,7 +21,10 @@ import javax.inject.Singleton
  * SAME values:
  * - `booking_reminder_lead_days`: Set<String> of day counts (e.g. "1","3","7");
  * - `booking_reminder_style`: "notification" | "fullscreen" | "fullscreen_always";
- * - `booking_reminder_sound_uri`: ringtone uri for the full-screen style.
+ * - `booking_reminder_sound_uri`: ringtone uri for the full-screen style;
+ * - `booking_pre_event_enabled`: Boolean, the "N minutes before the start time" reminder
+ *   (ADR-111; default ON);
+ * - `booking_pre_event_lead_minutes`: Int minutes before the start time (default 60).
  */
 enum class ReminderStyle(
     val wire: String,
@@ -50,9 +56,15 @@ data class UpcomingReminderPrefs(
     val leadDays: Set<Int>,
     val style: ReminderStyle,
     val soundUri: String?,
+    /** Pre-event reminder (ADR-111): fires [preEventLeadMinutes] before a timed booking's start. */
+    val preEventEnabled: Boolean = DEFAULT_PRE_EVENT_ENABLED,
+    val preEventLeadMinutes: Int = DEFAULT_PRE_EVENT_LEAD_MINUTES,
 ) {
     companion object {
-        /** Default: remind 1 day before, as a simple notification (§4.1). */
+        const val DEFAULT_PRE_EVENT_ENABLED = true
+        const val DEFAULT_PRE_EVENT_LEAD_MINUTES = 60
+
+        /** Default: remind 1 day before, as a simple notification (§4.1); 1 h before a timed start (ADR-111). */
         val DEFAULT = UpcomingReminderPrefs(leadDays = setOf(1), style = ReminderStyle.NOTIFICATION, soundUri = null)
     }
 }
@@ -66,6 +78,8 @@ class BookingReminderPrefs
         private val leadDaysKey = stringSetPreferencesKey("booking_reminder_lead_days")
         private val styleKey = stringPreferencesKey("booking_reminder_style")
         private val soundUriKey = stringPreferencesKey("booking_reminder_sound_uri")
+        private val preEventEnabledKey = booleanPreferencesKey("booking_pre_event_enabled")
+        private val preEventLeadKey = intPreferencesKey("booking_pre_event_lead_minutes")
 
         val prefs: Flow<UpcomingReminderPrefs> =
             dataStore.data.map { store ->
@@ -77,8 +91,39 @@ class BookingReminderPrefs
                             ?: UpcomingReminderPrefs.DEFAULT.leadDays,
                     style = ReminderStyle.fromWire(store[styleKey]),
                     soundUri = store[soundUriKey]?.ifBlank { null },
+                    preEventEnabled = store[preEventEnabledKey] ?: UpcomingReminderPrefs.DEFAULT_PRE_EVENT_ENABLED,
+                    preEventLeadMinutes =
+                        store[preEventLeadKey]
+                            ?.takeIf { it > 0 }
+                            ?: UpcomingReminderPrefs.DEFAULT_PRE_EVENT_LEAD_MINUTES,
                 )
             }
 
         suspend fun current(): UpcomingReminderPrefs = prefs.first()
+
+        /**
+         * Exact-alarm rationale state (ADR-111). The engine raises [exactPromptPending]
+         * when it had to arm a pre-event alarm INEXACTLY (Android 12+ grant missing) for
+         * a timed booking inside the planning horizon — i.e. the permission is now
+         * actually needed — and clears it once exact alarms are permitted. The in-app
+         * prompt host shows the rationale dialog ONCE per device (then
+         * [markExactPromptShown]); Settings → Booking reminders keeps offering the fix.
+         */
+        val exactPromptPending: Flow<Boolean> = dataStore.data.map { it[EXACT_PROMPT_PENDING] ?: false }
+
+        val exactPromptShown: Flow<Boolean> = dataStore.data.map { it[EXACT_PROMPT_SHOWN] ?: false }
+
+        suspend fun setExactPromptPending(pending: Boolean) {
+            if (dataStore.data.first()[EXACT_PROMPT_PENDING] == pending) return
+            dataStore.edit { it[EXACT_PROMPT_PENDING] = pending }
+        }
+
+        suspend fun markExactPromptShown() {
+            dataStore.edit { it[EXACT_PROMPT_SHOWN] = true }
+        }
+
+        companion object {
+            val EXACT_PROMPT_PENDING = booleanPreferencesKey("booking_pre_event_exact_prompt_pending")
+            val EXACT_PROMPT_SHOWN = booleanPreferencesKey("booking_pre_event_exact_prompt_shown")
+        }
     }

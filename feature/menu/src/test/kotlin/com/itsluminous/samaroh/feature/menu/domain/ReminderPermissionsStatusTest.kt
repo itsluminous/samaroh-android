@@ -209,4 +209,46 @@ class ReminderTestGatingTest {
             ).isFalse()
         }
     }
+
+    @Test
+    fun `pre-event reminder adds the exact-alarm row even for the notification style (ADR-111)`() {
+        val rows =
+            ReminderPermissionsStatus.rows(
+                sdkInt = 35,
+                notificationsEnabled = true,
+                style = ReminderStyle.NOTIFICATION,
+                canUseFullScreenIntent = false,
+                canScheduleExactAlarms = false,
+                canDrawOverlays = false,
+                preEventEnabled = true,
+            )
+        assertThat(rows.map { it.row }).containsExactly(Row.NOTIFICATIONS, Row.EXACT_ALARM).inOrder()
+        assertThat(rows.last().granted).isFalse()
+        // Below API 31 the grant does not exist.
+        val legacy =
+            ReminderPermissionsStatus.rows(
+                sdkInt = 30,
+                notificationsEnabled = true,
+                style = ReminderStyle.NOTIFICATION,
+                canUseFullScreenIntent = true,
+                canScheduleExactAlarms = false,
+                canDrawOverlays = false,
+                preEventEnabled = true,
+            )
+        assertThat(legacy.map { it.row }).containsExactly(Row.NOTIFICATIONS)
+    }
+
+    @Test
+    fun `pre-event inexact hint and toggle-on prompt follow the exact-alarm grant`() {
+        assertThat(ReminderPermissionsStatus.preEventInexact(sdkInt = 35, preEventEnabled = true, canScheduleExactAlarms = false)).isTrue()
+        assertThat(ReminderPermissionsStatus.preEventInexact(sdkInt = 35, preEventEnabled = true, canScheduleExactAlarms = true)).isFalse()
+        assertThat(
+            ReminderPermissionsStatus.preEventInexact(sdkInt = 35, preEventEnabled = false, canScheduleExactAlarms = false),
+        ).isFalse()
+        assertThat(ReminderPermissionsStatus.preEventInexact(sdkInt = 30, preEventEnabled = true, canScheduleExactAlarms = false)).isFalse()
+
+        assertThat(ReminderPermissionsStatus.promptExactAlarmOnEnable(sdkInt = 35, canScheduleExactAlarms = false)).isTrue()
+        assertThat(ReminderPermissionsStatus.promptExactAlarmOnEnable(sdkInt = 35, canScheduleExactAlarms = true)).isFalse()
+        assertThat(ReminderPermissionsStatus.promptExactAlarmOnEnable(sdkInt = 30, canScheduleExactAlarms = false)).isFalse()
+    }
 }

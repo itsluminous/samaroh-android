@@ -21,7 +21,12 @@ class BookingReminderStartupInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val appContext = context.applicationContext
         ProcessLifecycleOwner.get().lifecycle.addObserver(
-            reminderScheduleObserver { BookingReminderWorker.ensureScheduled(appContext) },
+            reminderScheduleObserver {
+                BookingReminderWorker.ensureScheduled(appContext)
+                // ON_START runs after Application.onCreate, so the Hilt graph exists here
+                // (unlike this initializer's own create(), a ContentProvider-time call).
+                reminderDeps(appContext)?.preEventReplanner()?.ensureStarted()
+            },
         )
     }
 

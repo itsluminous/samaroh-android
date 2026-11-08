@@ -171,6 +171,7 @@ class SnoozeChooserActivity : ComponentActivity() {
 internal fun defaultKeepUntil(key: ReminderLedgerKey) =
     when (key) {
         is ReminderLedgerKey.Upcoming -> key.startDate
+        is ReminderLedgerKey.PreEvent -> key.startDate
         is ReminderLedgerKey.Row ->
             java.time.LocalDate
                 .now()

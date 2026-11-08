@@ -24,6 +24,20 @@ class ReminderLedgerKeyTest {
     }
 
     @Test
+    fun `pre-event key round-trips and changes with booking, start date-time or lead`() {
+        val key = ReminderLedgerKey.PreEvent("b-1", java.time.LocalDateTime.of(2026, 10, 6, 17, 30), 60)
+        assertThat(ReminderLedgerKey.decode(key.encode())).isEqualTo(key)
+        assertThat(key.startDate).isEqualTo(LocalDate.of(2026, 10, 6))
+        assertThat(key.encode()).isNotEqualTo(key.copy(leadMinutes = 30).encode())
+        assertThat(key.encode()).isNotEqualTo(key.copy(startDateTime = key.startDateTime.plusMinutes(1)).encode())
+        assertThat(key.encode()).isNotEqualTo(key.copy(startDateTime = key.startDateTime.plusDays(1)).encode())
+        assertThat(key.encode()).isNotEqualTo(key.copy(bookingId = "b-2").encode())
+        // Never collides with the same booking's upcoming key.
+        assertThat(key.encode()).isNotEqualTo(ReminderLedgerKey.Upcoming("b-1", 1, LocalDate.of(2026, 10, 6)).encode())
+        assertThat(ReminderLedgerKey.decode("preevent|b|2026-10-06T17:30|notanumber")).isNull()
+    }
+
+    @Test
     fun `row keys round-trip for payment and follow-up`() {
         val payment = ReminderLedgerKey.Row("r-1", "b-1", followUp = false)
         val followUp = ReminderLedgerKey.Row("r-1", "b-1", followUp = true)
