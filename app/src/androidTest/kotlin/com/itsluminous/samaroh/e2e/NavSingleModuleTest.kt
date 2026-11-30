@@ -72,7 +72,14 @@ abstract class NavSingleModuleTest(
         // The kebab is there once the shell resolved the member's tabs (it waits for them).
         val kebab = waitForContentDescription(string(R.string.common_nav_menu))
         // No bottom bar: none of the module tab labels is on screen — not even Booking's.
-        for (res in listOf(R.string.common_nav_booking, R.string.common_nav_expenses, R.string.files_nav_tab, R.string.notes_nav_tab)) {
+        val hidden =
+            listOf(
+                R.string.common_nav_booking,
+                R.string.common_nav_expenses,
+                R.string.files_nav_tab,
+                R.string.notes_nav_tab,
+            )
+        for (res in hidden) {
             assertThat(countText(string(res))).isEqualTo(0)
         }
         screenshot("nav-single-booking")
@@ -90,7 +97,14 @@ abstract class NavSingleModuleTest(
         // (all five modules) and the bar comes back without a relaunch.
         sessionHolder.override.value = null
         waitForText(string(R.string.files_nav_tab))
-        for (res in listOf(R.string.common_nav_booking, R.string.common_nav_expenses, R.string.common_nav_inventory, R.string.notes_nav_tab)) {
+        val shown =
+            listOf(
+                R.string.common_nav_booking,
+                R.string.common_nav_expenses,
+                R.string.common_nav_inventory,
+                R.string.notes_nav_tab,
+            )
+        for (res in shown) {
             waitForText(string(res))
         }
         screenshot("nav-multi-booking")
