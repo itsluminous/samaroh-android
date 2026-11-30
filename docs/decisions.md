@@ -5308,3 +5308,52 @@ created signed out keeps its `local-…` owner id after sign-in, so it stays unu
 before this ADR; adoption is separate work); reminders still
 plan for every business (ADR-098 §4: a tap on another business's reminder lands on the
 calendar until the switcher adds select-then-open).
+
+## ADR-114 — FitButtonRow: side-by-side buttons shrink together, never wrap one (2026-11-30)
+
+**Context.** Owner report: on the full-screen reminder (ADR-111) at a big system font, the
+third button (View) became a sliver whose label spanned three lines while Dismiss and
+Snooze sat on one. Root cause: a plain `Row` of unweighted buttons measures its children in
+order, so the first two took their full width and the last got the leftover. The same class
+showed up in other rows (audit in the CR): equal-weight rows wrapped a long label (booking
+card Restore / Delete wrapped even at default font in Hinglish), and the 56dp sticky bars
+(ledger You gave / You got, notes New note / New checklist, inventory item Add / Remove)
+wrapped their `titleMedium` label into a fixed height that clipped it.
+
+**Decision.** `core:designsystem` `FitButtonRow(buttons: List<FitButton>)`: each `FitButton`
+carries its label and draws its own button with the modifier, content padding and label
+slot the row hands it. The row measures every label (`TextMeasurer`) and picks ONE font
+scale for all of them — the largest step (0.02) at which every label fits on one line — so
+the labels shrink together. Two layouts: `equalWidth = true` (equal cells, the default — peer
+action bars) and `equalWidth = false` (buttons keep their own widths, packed with an
+`alignment` — dialog actions, the reports export row, the onboarding logo row). Floor:
+`MinTextSize` = 14sp at DEFAULT font — the stock M3 button label. Above default font it
+does not grow with the font scale (resolved as the sp that renders as 14dp, through API
+34+'s non-linear sp curve), so at the largest font a row can shrink far enough to stay one
+row while never drawing a label smaller than a normal button; below default font it is
+14sp, so a smaller font can still shrink. Below the floor the buttons stack in a column at
+full size (no truncated action label) — e.g. the Hinglish booking-card Restore / Delete
+labels ("Hamesha ke liye delete karein") stack even at default font, where they used to
+wrap inside half-width buttons. The scale search tries the off-grid floor itself before
+stacking. Default in-button horizontal padding 8dp in equal
+cells (they centre the label, so this only shows near the edge), 8dp gaps; the packed
+reports-export and onboarding-logo rows use 16dp (M3: 24dp), so those buttons are slightly
+narrower at default font too. The reminder popup's side padding drops 32dp → 16dp so the
+row keeps room. Accessibility trade-off, accepted on the owner's request ("fonts
+contracted to fit in one row"): at large font scales a shrunk label can be well under the
+user's chosen size; the floor bounds how far.
+
+**Rejected alternatives.** Per-button `AutoShrinkText` (labels end up at different sizes);
+weights alone (equal widths, but a long label still wraps); ellipsizing (an alarm action
+must stay readable); a floor relative to the scaled size (0.6× of 2.0× still forced the
+reminder row to stack on a 360dp phone).
+
+**Consequences.** New public API in `core:designsystem` (`FitButton`, `FitButtonRow`,
+`FitButtonRowDefaults`). Callers: `FullScreenReminderActivity.ReminderActionRow`,
+`BookingSheets` (Restore / Delete), `PartyLedgerScreen` bar, `NotesHomeScreen` bar,
+`ItemDetailScreen` bar, `ReportDetailScreen.ExportButtonsRow`, `NoteEditorDialog.EditActions`,
+`CreateBusinessAndLinkGoogleScreens` logo row. The bars use `heightIn(min = 56.dp)` instead of
+a fixed height. M3 `AlertDialog` actions already wrap (FlowRow) and are unchanged. Tests:
+`FitButtonRowTest` (scale search, budgets, shared size, floor → stack, packed mode),
+`ReminderActionRowFitTest` (en / hi / hi-Latn at font scale 1.3 / 1.5 / 2.0 on 328dp and
+284dp rows: one row, equal widths, one line, one shared size).

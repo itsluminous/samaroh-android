@@ -12,27 +12,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.lifecycleScope
+import com.itsluminous.samaroh.core.designsystem.component.FitButton
+import com.itsluminous.samaroh.core.designsystem.component.FitButtonRow
 import com.itsluminous.samaroh.core.designsystem.theme.SamarohTheme
 import com.itsluminous.samaroh.core.i18n.R
 import kotlinx.coroutines.launch
@@ -79,7 +81,9 @@ class FullScreenReminderActivity : ComponentActivity() {
                 }
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(
-                        modifier = Modifier.fillMaxSize().padding(32.dp),
+                        // 16dp sides (32dp top/bottom) leave the action row room to stay one
+                        // row at large font + display size before its labels shrink.
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 32.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
@@ -104,29 +108,20 @@ class FullScreenReminderActivity : ComponentActivity() {
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(top = 16.dp),
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
-                        ) {
-                            OutlinedButton(onClick = {
+                        ReminderActionRow(
+                            // Snooze needs a ledger key; the Settings Test sample has none.
+                            showSnooze = ledgerKey != null,
+                            onDismiss = {
                                 acknowledge()
                                 finish()
-                            }) {
-                                Text(stringResource(R.string.booking_reminder_dismiss))
-                            }
-                            // Snooze needs a ledger key; the Settings Test sample has none.
-                            if (ledgerKey != null) {
-                                OutlinedButton(onClick = {
-                                    stopLoop()
-                                    chooserOpen = true
-                                }) {
-                                    Text(stringResource(R.string.booking_reminder_snooze))
-                                }
-                            }
-                            Button(onClick = { openBooking(bookingId) }) {
-                                Text(stringResource(R.string.booking_reminder_view))
-                            }
-                        }
+                            },
+                            onSnooze = {
+                                stopLoop()
+                                chooserOpen = true
+                            },
+                            onView = { openBooking(bookingId) },
+                            modifier = Modifier.padding(top = 48.dp),
+                        )
                     }
                 }
             }
@@ -317,3 +312,53 @@ class FullScreenReminderActivity : ComponentActivity() {
             }
     }
 }
+
+/**
+ * The popup's Dismiss / Snooze / View action row: equal-width buttons whose labels share
+ * one size and shrink together to stay on one line at large font scales / long labels
+ * ([FitButtonRow]). A plain `Row` let the first buttons take their full width and left
+ * the last (View) a sliver, so its label wrapped onto several lines.
+ */
+@Composable
+internal fun ReminderActionRow(
+    showSnooze: Boolean,
+    onDismiss: () -> Unit,
+    onSnooze: () -> Unit,
+    onView: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dismiss = stringResource(R.string.booking_reminder_dismiss)
+    val snooze = stringResource(R.string.booking_reminder_snooze)
+    val view = stringResource(R.string.booking_reminder_view)
+    FitButtonRow(
+        modifier = modifier,
+        buttons =
+            listOfNotNull(
+                FitButton(dismiss) { m, padding, label ->
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        contentPadding = padding,
+                        modifier = m.testTag(REMINDER_ACTION_DISMISS_TAG),
+                    ) { label() }
+                },
+                if (showSnooze) {
+                    FitButton(snooze) { m, padding, label ->
+                        OutlinedButton(
+                            onClick = onSnooze,
+                            contentPadding = padding,
+                            modifier = m.testTag(REMINDER_ACTION_SNOOZE_TAG),
+                        ) { label() }
+                    }
+                } else {
+                    null
+                },
+                FitButton(view) { m, padding, label ->
+                    Button(onClick = onView, contentPadding = padding, modifier = m.testTag(REMINDER_ACTION_VIEW_TAG)) { label() }
+                },
+            ),
+    )
+}
+
+internal const val REMINDER_ACTION_DISMISS_TAG = "reminder_action_dismiss"
+internal const val REMINDER_ACTION_SNOOZE_TAG = "reminder_action_snooze"
+internal const val REMINDER_ACTION_VIEW_TAG = "reminder_action_view"

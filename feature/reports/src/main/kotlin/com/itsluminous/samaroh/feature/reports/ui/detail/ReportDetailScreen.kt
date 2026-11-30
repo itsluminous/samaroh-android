@@ -1,7 +1,7 @@
 package com.itsluminous.samaroh.feature.reports.ui.detail
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -32,6 +32,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.itsluminous.samaroh.core.designsystem.component.AUTO_SHRINK_MIN_FONT_SCALE
 import com.itsluminous.samaroh.core.designsystem.component.AutoShrinkText
 import com.itsluminous.samaroh.core.designsystem.component.EmptyState
+import com.itsluminous.samaroh.core.designsystem.component.FitButton
+import com.itsluminous.samaroh.core.designsystem.component.FitButtonRow
 import com.itsluminous.samaroh.core.designsystem.component.PermissionGate
 import com.itsluminous.samaroh.core.i18n.R
 import com.itsluminous.samaroh.feature.reports.domain.RangePreset
@@ -219,17 +221,24 @@ private fun millisToDate(millis: Long): LocalDate = Instant.ofEpochMilli(millis)
 
 @Composable
 private fun ExportButtonsRow(onExport: (ReportExportFormat) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        OutlinedButton(onClick = { onExport(ReportExportFormat.PDF) }) {
-            Text(stringResource(R.string.reports_export_pdf))
-        }
-        OutlinedButton(onClick = { onExport(ReportExportFormat.CSV) }) {
-            Text(stringResource(R.string.reports_export_csv))
-        }
-    }
+    // Packed FitButtonRow: the buttons keep their own widths; at large font sizes both
+    // labels shrink together so "CSV share karein" no longer wraps into a sliver.
+    FitButtonRow(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        spacing = 12.dp,
+        // 16dp sides (M3: 24dp) leave the labels room before they shrink.
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        equalWidth = false,
+        buttons =
+            listOf(
+                FitButton(stringResource(R.string.reports_export_pdf)) { m, padding, label ->
+                    OutlinedButton(onClick = { onExport(ReportExportFormat.PDF) }, contentPadding = padding, modifier = m) { label() }
+                },
+                FitButton(stringResource(R.string.reports_export_csv)) { m, padding, label ->
+                    OutlinedButton(onClick = { onExport(ReportExportFormat.CSV) }, contentPadding = padding, modifier = m) { label() }
+                },
+            ),
+    )
 }
 
 /** On-screen rendering of the export table: header row + data rows with column weights. */

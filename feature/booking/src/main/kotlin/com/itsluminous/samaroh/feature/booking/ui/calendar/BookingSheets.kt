@@ -60,6 +60,8 @@ import com.itsluminous.samaroh.core.designsystem.component.AmountText
 import com.itsluminous.samaroh.core.designsystem.component.AmountTone
 import com.itsluminous.samaroh.core.designsystem.component.ChipRow
 import com.itsluminous.samaroh.core.designsystem.component.ExplainableIcon
+import com.itsluminous.samaroh.core.designsystem.component.FitButton
+import com.itsluminous.samaroh.core.designsystem.component.FitButtonRow
 import com.itsluminous.samaroh.core.designsystem.component.MetadataText
 import com.itsluminous.samaroh.core.designsystem.component.ScrollableSheetScaffold
 import com.itsluminous.samaroh.core.designsystem.theme.SamarohTheme
@@ -531,28 +533,42 @@ private fun BookingCardActionsFooter(
         // encouraged action → filled moneyIn-green button (the "You got" precedent
         // guarantees green even under dynamic color); Delete is destructive →
         // error-outlined button, matching the M3 destructive convention.
+        // FitButtonRow: equal halves whose labels shrink together to one line (or stack)
+        // instead of wrapping one of them — the long Hinglish labels wrapped even at default font.
         if (actions.showRestore || actions.showDelete) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                if (actions.showRestore) {
-                    Button(
-                        onClick = onRestoreBooking,
-                        colors = ButtonDefaults.buttonColors(containerColor = SamarohTheme.semanticColors.moneyIn),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = stringResource(R.string.booking_card_action_restore_booking))
-                    }
-                }
-                if (actions.showDelete) {
-                    OutlinedButton(
-                        onClick = onDelete,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(text = stringResource(R.string.booking_card_action_delete_booking))
-                    }
-                }
-            }
+            val moneyIn = SamarohTheme.semanticColors.moneyIn
+            val error = MaterialTheme.colorScheme.error
+            FitButtonRow(
+                spacing = 12.dp,
+                buttons =
+                    listOfNotNull(
+                        if (actions.showRestore) {
+                            FitButton(stringResource(R.string.booking_card_action_restore_booking)) { m, padding, label ->
+                                Button(
+                                    onClick = onRestoreBooking,
+                                    colors = ButtonDefaults.buttonColors(containerColor = moneyIn),
+                                    contentPadding = padding,
+                                    modifier = m,
+                                ) { label() }
+                            }
+                        } else {
+                            null
+                        },
+                        if (actions.showDelete) {
+                            FitButton(stringResource(R.string.booking_card_action_delete_booking)) { m, padding, label ->
+                                OutlinedButton(
+                                    onClick = onDelete,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = error),
+                                    border = BorderStroke(1.dp, error),
+                                    contentPadding = padding,
+                                    modifier = m,
+                                ) { label() }
+                            }
+                        } else {
+                            null
+                        },
+                    ),
+            )
         }
     }
 }

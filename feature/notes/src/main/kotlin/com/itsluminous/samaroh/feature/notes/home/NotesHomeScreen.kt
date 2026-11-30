@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -58,6 +59,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.itsluminous.samaroh.core.data.color.BookingColorCatalog
 import com.itsluminous.samaroh.core.designsystem.component.EmptyState
 import com.itsluminous.samaroh.core.designsystem.component.ExplainableIcon
+import com.itsluminous.samaroh.core.designsystem.component.FitButton
+import com.itsluminous.samaroh.core.designsystem.component.FitButtonRow
 import com.itsluminous.samaroh.core.designsystem.component.parseHexColor
 import com.itsluminous.samaroh.core.i18n.R
 import com.itsluminous.samaroh.core.model.NoteKind
@@ -112,30 +115,41 @@ fun NotesHomeScreen(
             bottomBar = {
                 // §3 gate: members without notes.create never see the create buttons.
                 // Same bar shape as the expenses ledger's You gave / You got (ADR-077).
+                // FitButtonRow: labels shrink together to one line at large font sizes instead
+                // of wrapping (and being clipped by a fixed 56dp height).
                 if (state.canCreate && state.section == NotesSection.NOTES) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Button(
-                            onClick = { viewModel.startCreate(NoteKind.NOTE) },
-                            modifier = Modifier.weight(1f).height(56.dp),
-                        ) {
-                            Text(stringResource(R.string.notes_home_create_note), style = MaterialTheme.typography.titleMedium)
-                        }
-                        // Create checklist additionally needs the normalized
-                        // view_checklists grant (ADR-082): a member who can't SEE
-                        // checklists would create one they can never find again.
-                        if (state.canViewChecklists) {
-                            Button(
-                                onClick = { viewModel.startCreate(NoteKind.CHECKLIST) },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
-                                modifier = Modifier.weight(1f).height(56.dp),
-                            ) {
-                                Text(stringResource(R.string.notes_home_create_checklist), style = MaterialTheme.typography.titleMedium)
-                            }
-                        }
-                    }
+                    val tertiary = MaterialTheme.colorScheme.tertiary
+                    FitButtonRow(
+                        modifier = Modifier.padding(16.dp),
+                        textStyle = MaterialTheme.typography.titleMedium,
+                        spacing = 12.dp,
+                        buttonModifier = Modifier.heightIn(min = 56.dp),
+                        buttons =
+                            listOfNotNull(
+                                FitButton(stringResource(R.string.notes_home_create_note)) { m, padding, label ->
+                                    Button(
+                                        onClick = { viewModel.startCreate(NoteKind.NOTE) },
+                                        contentPadding = padding,
+                                        modifier = m,
+                                    ) { label() }
+                                },
+                                // Create checklist additionally needs the normalized
+                                // view_checklists grant (ADR-082): a member who can't SEE
+                                // checklists would create one they can never find again.
+                                if (state.canViewChecklists) {
+                                    FitButton(stringResource(R.string.notes_home_create_checklist)) { m, padding, label ->
+                                        Button(
+                                            onClick = { viewModel.startCreate(NoteKind.CHECKLIST) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = tertiary),
+                                            contentPadding = padding,
+                                            modifier = m,
+                                        ) { label() }
+                                    }
+                                } else {
+                                    null
+                                },
+                            ),
+                    )
                 }
             },
         ) { padding ->

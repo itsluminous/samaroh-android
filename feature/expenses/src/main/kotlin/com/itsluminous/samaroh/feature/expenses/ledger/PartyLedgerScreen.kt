@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -82,6 +82,8 @@ import com.itsluminous.samaroh.core.designsystem.component.AmountTone
 import com.itsluminous.samaroh.core.designsystem.component.ChipRow
 import com.itsluminous.samaroh.core.designsystem.component.EmptyState
 import com.itsluminous.samaroh.core.designsystem.component.ExplainableIcon
+import com.itsluminous.samaroh.core.designsystem.component.FitButton
+import com.itsluminous.samaroh.core.designsystem.component.FitButtonRow
 import com.itsluminous.samaroh.core.designsystem.component.ImageViewerDeleteAction
 import com.itsluminous.samaroh.core.designsystem.component.ImageViewerDialog
 import com.itsluminous.samaroh.core.designsystem.component.MetadataText
@@ -236,26 +238,36 @@ fun PartyLedgerScreen(
         },
         bottomBar = {
             // §3 gate: members without expenses.create never see the entry buttons.
+            // FitButtonRow: both labels shrink together to one line at large font sizes (a
+            // wrapped label used to be clipped by the fixed 56dp height); min, not fixed, height.
             if (state.canCreateEntries) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Button(
-                        onClick = { onAddEntry(ExpenseDirection.PAID) },
-                        colors = ButtonDefaults.buttonColors(containerColor = SamarohTheme.semanticColors.moneyOut),
-                        modifier = Modifier.weight(1f).height(56.dp),
-                    ) {
-                        Text(stringResource(R.string.expenses_ledger_you_gave_button), style = MaterialTheme.typography.titleMedium)
-                    }
-                    Button(
-                        onClick = { onAddEntry(ExpenseDirection.RECEIVED) },
-                        colors = ButtonDefaults.buttonColors(containerColor = SamarohTheme.semanticColors.moneyIn),
-                        modifier = Modifier.weight(1f).height(56.dp),
-                    ) {
-                        Text(stringResource(R.string.expenses_ledger_you_got_button), style = MaterialTheme.typography.titleMedium)
-                    }
-                }
+                val moneyOut = SamarohTheme.semanticColors.moneyOut
+                val moneyIn = SamarohTheme.semanticColors.moneyIn
+                FitButtonRow(
+                    modifier = Modifier.padding(16.dp),
+                    textStyle = MaterialTheme.typography.titleMedium,
+                    spacing = 12.dp,
+                    buttonModifier = Modifier.heightIn(min = 56.dp),
+                    buttons =
+                        listOf(
+                            FitButton(stringResource(R.string.expenses_ledger_you_gave_button)) { m, padding, label ->
+                                Button(
+                                    onClick = { onAddEntry(ExpenseDirection.PAID) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = moneyOut),
+                                    contentPadding = padding,
+                                    modifier = m,
+                                ) { label() }
+                            },
+                            FitButton(stringResource(R.string.expenses_ledger_you_got_button)) { m, padding, label ->
+                                Button(
+                                    onClick = { onAddEntry(ExpenseDirection.RECEIVED) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = moneyIn),
+                                    contentPadding = padding,
+                                    modifier = m,
+                                ) { label() }
+                            },
+                        ),
+                )
             }
         },
     ) { padding ->

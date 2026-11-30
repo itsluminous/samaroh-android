@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,6 +60,8 @@ import coil.compose.AsyncImage
 import com.itsluminous.samaroh.core.designsystem.component.AmountText
 import com.itsluminous.samaroh.core.designsystem.component.EmptyState
 import com.itsluminous.samaroh.core.designsystem.component.ExplainableIcon
+import com.itsluminous.samaroh.core.designsystem.component.FitButton
+import com.itsluminous.samaroh.core.designsystem.component.FitButtonRow
 import com.itsluminous.samaroh.core.designsystem.component.ImageViewerDialog
 import com.itsluminous.samaroh.core.designsystem.component.MetadataText
 import com.itsluminous.samaroh.core.designsystem.component.PermissionGate
@@ -193,26 +195,30 @@ fun ItemDetailScreen(
             // button treatment — filled-primary Add, outlined Remove — instead of the
             // ledger's red/green money semantics. §3 gate: hidden without inventory.create.
             val canRecord by viewModel.canRecordTransactions.collectAsState()
+            // FitButtonRow: labels (beside their 24dp icons) shrink together to one line at
+            // large font sizes instead of wrapping into the fixed 56dp height.
             if (canRecord && uiState.item != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Button(
-                        onClick = { dialogType = TxnType.ADD },
-                        modifier = Modifier.weight(1f).height(56.dp),
-                    ) {
-                        Icon(imageVector = Icons.Filled.Add, contentDescription = null)
-                        Text(stringResource(R.string.inventory_txn_type_add), style = MaterialTheme.typography.titleMedium)
-                    }
-                    OutlinedButton(
-                        onClick = { dialogType = TxnType.REMOVE },
-                        modifier = Modifier.weight(1f).height(56.dp),
-                    ) {
-                        Icon(imageVector = Icons.Filled.Remove, contentDescription = null)
-                        Text(stringResource(R.string.inventory_txn_type_remove), style = MaterialTheme.typography.titleMedium)
-                    }
-                }
+                FitButtonRow(
+                    modifier = Modifier.padding(16.dp),
+                    textStyle = MaterialTheme.typography.titleMedium,
+                    spacing = 12.dp,
+                    buttonModifier = Modifier.heightIn(min = 56.dp),
+                    buttons =
+                        listOf(
+                            FitButton(stringResource(R.string.inventory_txn_type_add), extraWidth = 24.dp) { m, padding, label ->
+                                Button(onClick = { dialogType = TxnType.ADD }, contentPadding = padding, modifier = m) {
+                                    Icon(imageVector = Icons.Filled.Add, contentDescription = null)
+                                    label()
+                                }
+                            },
+                            FitButton(stringResource(R.string.inventory_txn_type_remove), extraWidth = 24.dp) { m, padding, label ->
+                                OutlinedButton(onClick = { dialogType = TxnType.REMOVE }, contentPadding = padding, modifier = m) {
+                                    Icon(imageVector = Icons.Filled.Remove, contentDescription = null)
+                                    label()
+                                }
+                            },
+                        ),
+                )
             }
         },
     ) { padding ->

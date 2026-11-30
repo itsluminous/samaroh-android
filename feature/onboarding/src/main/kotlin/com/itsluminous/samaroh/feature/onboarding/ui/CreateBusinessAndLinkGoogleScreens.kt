@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.itsluminous.samaroh.core.designsystem.component.FitButton
+import com.itsluminous.samaroh.core.designsystem.component.FitButtonRow
 import com.itsluminous.samaroh.core.designsystem.component.cropper.SquareImageCropperDialog
 import com.itsluminous.samaroh.core.designsystem.component.cropper.loadCropSourceBitmap
 import com.itsluminous.samaroh.core.i18n.R
@@ -166,20 +169,37 @@ internal fun CreateBusinessScreen(
                 // Devices without any camera app throw instead of returning a result —
                 // degrade to an honest toast, never a crash (ADR-050).
                 val cameraMissingText = stringResource(R.string.common_camera_missing)
-                OutlinedButton(onClick = {
-                    try {
-                        cameraLauncher.launch(null)
-                    } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(context, cameraMissingText, Toast.LENGTH_SHORT).show()
-                    }
-                }) {
-                    Text(stringResource(R.string.onboarding_create_logo_camera))
-                }
-                OutlinedButton(
-                    onClick = { galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                ) {
-                    Text(stringResource(R.string.onboarding_create_logo_gallery))
-                }
+                // Packed FitButtonRow: the two buttons keep their own widths; at large font
+                // sizes both labels shrink together so "Choose from gallery" never wraps.
+                FitButtonRow(
+                    modifier = Modifier.weight(1f),
+                    // 16dp sides (M3: 24dp) leave the labels room before they shrink.
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    equalWidth = false,
+                    buttons =
+                        listOf(
+                            FitButton(stringResource(R.string.onboarding_create_logo_camera)) { m, padding, label ->
+                                OutlinedButton(onClick = {
+                                    try {
+                                        cameraLauncher.launch(null)
+                                    } catch (_: ActivityNotFoundException) {
+                                        Toast.makeText(context, cameraMissingText, Toast.LENGTH_SHORT).show()
+                                    }
+                                }, contentPadding = padding, modifier = m) { label() }
+                            },
+                            FitButton(stringResource(R.string.onboarding_create_logo_gallery)) { m, padding, label ->
+                                OutlinedButton(
+                                    onClick = {
+                                        galleryLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
+                                    },
+                                    contentPadding = padding,
+                                    modifier = m,
+                                ) { label() }
+                            },
+                        ),
+                )
             }
 
             if (state.createFailed) {

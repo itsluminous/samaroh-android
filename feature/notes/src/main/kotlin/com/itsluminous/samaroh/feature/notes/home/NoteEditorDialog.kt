@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +61,8 @@ import com.itsluminous.samaroh.core.designsystem.component.ChipRow
 import com.itsluminous.samaroh.core.designsystem.component.ColorSwatchDotsRow
 import com.itsluminous.samaroh.core.designsystem.component.ColorSwatchEntry
 import com.itsluminous.samaroh.core.designsystem.component.ExplainableIcon
+import com.itsluminous.samaroh.core.designsystem.component.FitButton
+import com.itsluminous.samaroh.core.designsystem.component.FitButtonRow
 import com.itsluminous.samaroh.core.designsystem.component.TypeAheadField
 import com.itsluminous.samaroh.core.designsystem.component.parseHexColor
 import com.itsluminous.samaroh.core.i18n.R
@@ -496,10 +499,22 @@ private fun TagsRow(
 
 @Composable
 private fun EditActions(viewModel: NotesHomeViewModel) {
-    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-        TextButton(onClick = viewModel::dismissEditor) { Text(stringResource(R.string.common_action_cancel)) }
-        TextButton(onClick = viewModel::saveEditor) { Text(stringResource(R.string.common_action_save)) }
-    }
+    // Packed, end-aligned FitButtonRow: both labels shrink together rather than wrapping Save.
+    FitButtonRow(
+        spacing = 0.dp,
+        contentPadding = ButtonDefaults.TextButtonContentPadding,
+        equalWidth = false,
+        alignment = Alignment.End,
+        buttons =
+            listOf(
+                FitButton(stringResource(R.string.common_action_cancel)) { m, padding, label ->
+                    TextButton(onClick = viewModel::dismissEditor, contentPadding = padding, modifier = m) { label() }
+                },
+                FitButton(stringResource(R.string.common_action_save)) { m, padding, label ->
+                    TextButton(onClick = viewModel::saveEditor, contentPadding = padding, modifier = m) { label() }
+                },
+            ),
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
