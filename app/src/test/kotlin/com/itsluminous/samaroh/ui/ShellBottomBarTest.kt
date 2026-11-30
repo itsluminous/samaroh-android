@@ -34,7 +34,9 @@ import org.robolectric.annotation.Config
  * ADR-112 — the shell's bottom bar disappears when exactly ONE module is visible (and, as
  * before, when none is), and leaves no gap: the Scaffold content's bottom padding collapses
  * to the (here zero) system inset instead of the bar height. Two or more modules keep the
- * bar unchanged. Mirrors `SamarohApp`'s Scaffold wiring (bottomBar slot + content padding).
+ * bar unchanged. Uses a Scaffold shaped like `SamarohApp`'s (same `bottomBar` slot +
+ * content padding) with the system insets pinned to zero, so the bar is the only bottom
+ * padding source; the real shell is exercised on a device by `NavSingleModuleTest`.
  */
 @RunWith(RobolectricTestRunner::class)
 class ShellBottomBarTest {
@@ -126,7 +128,7 @@ class ShellBottomBarTest {
 
     @Test
     @Config(qualifiers = "hi")
-    fun `hindi - two modules show the hindi labels, one module shows none`() {
+    fun `hindi - two modules show the hindi labels`() {
         assertThat(label(R.string.files_nav_tab)).isNotEqualTo("Files")
         renderShell(listOf(NOTES_ROUTE, FILES_ROUTE))
         compose.onNodeWithText(label(R.string.notes_nav_tab)).assertExists()

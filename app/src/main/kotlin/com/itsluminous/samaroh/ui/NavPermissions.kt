@@ -71,6 +71,34 @@ object NavPermissions {
      * inside the Menu graph itself (it is already open — a second push would stack it).
      */
     fun showsMenuKebab(hierarchyRoutes: List<String>): Boolean = MENU_TAB_ROUTE !in hierarchyRoutes
+
+    /**
+     * What the Menu home's back arrow does, or null for no arrow. [hasParent]: the Menu was
+     * pushed over a tab (the kebab) → pop it. Otherwise the Menu is the ROOT (the member
+     * started with no module): once [visibleTabs] gains a module live, the arrow opens it —
+     * with exactly one module there is no bar to tap (ADR-112), so without this the member
+     * would be stranded on the Menu.
+     */
+    fun menuBack(
+        hasParent: Boolean,
+        visibleTabs: List<String>,
+    ): MenuBack? =
+        when {
+            hasParent -> MenuBack.Pop
+            visibleTabs.isNotEmpty() -> MenuBack.OpenTab(startDestination(visibleTabs))
+            else -> null
+        }
+}
+
+/** The Menu home back arrow's action ([NavPermissions.menuBack]). */
+sealed interface MenuBack {
+    /** The Menu sits over a tab: pop back to it. */
+    data object Pop : MenuBack
+
+    /** The Menu is the root: switch to [route] (the member's first visible module). */
+    data class OpenTab(
+        val route: String,
+    ) : MenuBack
 }
 
 /**

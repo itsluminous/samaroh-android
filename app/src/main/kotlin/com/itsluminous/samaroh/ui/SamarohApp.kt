@@ -185,7 +185,10 @@ fun SamarohApp(
     val onAppLinkConsumedState = rememberUpdatedState(onAppLinkConsumed)
     val onboardedState = rememberUpdatedState(onboarded)
     val visibleTabsNow = rememberUpdatedState(visibleTabs)
-    val menuHasParentState = rememberUpdatedState(menuHasParent)
+    // ADR-112: a root Menu (member started with no module) gets a back arrow once a module
+    // appears live — with a single module there is no bar to leave the Menu by.
+    val menuBackState = rememberUpdatedState(NavPermissions.menuBack(menuHasParent, visibleTabs))
+    val menuHasBackState = remember { derivedStateOf { menuBackState.value != null } }
     LaunchedEffect(visibleTabs, currentTab) {
         if (currentTab != null && currentTab !in visibleTabs) {
             navController.navigate(NavPermissions.startDestination(visibleTabs)) {
@@ -532,10 +535,17 @@ fun SamarohApp(
                     // kebab pushes it over the current tab, back pops it.
                     navigation(route = MENU_TAB_ROUTE, startDestination = MENU_ROUTE) {
                         menuGraph(
-                            // Back arrow on the Menu home: only when a tab lies beneath it
-                            // (a member with no module starts ON the Menu — nothing to pop to).
-                            canGoBack = menuHasParentState,
-                            onBack = { navController.popBackStack() },
+                            // Back arrow on the Menu home: pops to the tab beneath it, or —
+                            // on a ROOT Menu (member started with no module) once a module
+                            // appears — opens that module (ADR-112, NavPermissions.menuBack).
+                            canGoBack = menuHasBackState,
+                            onBack = {
+                                when (val back = menuBackState.value) {
+                                    MenuBack.Pop -> navController.popBackStack()
+                                    is MenuBack.OpenTab -> navigateToTab(back.route)
+                                    null -> Unit
+                                }
+                            },
                             onOpenReports = { navController.navigate(reportsRoute()) },
                             // Menu-search report result (ADR-075): deep link to the detail.
                             onOpenReportDetail = { reportArg -> navController.navigate(reportsRoute(reportArg)) },

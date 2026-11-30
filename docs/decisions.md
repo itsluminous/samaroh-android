@@ -5209,7 +5209,17 @@ Scaffold's content padding fall back to the system navigation-bar inset alone, e
 zero-module state since ADR-087, and the shell's `consumeWindowInsets(padding)` IME fix
 (pinned save rows) is unaffected.
 
+**Root Menu, 0 → 1 live.** A member who starts ON the Menu (no module) and then gains exactly
+one module live would have no bar to leave by. `NavPermissions.menuBack` gives the root Menu
+home a back arrow as soon as any module is visible; it opens that module through the same
+`navigateToTab` path a bar tap from the root Menu already takes for 0 → 2+.
+
 **Tests.** `NavPermissionsTest` (each module alone: no bar, starts on it, kebab shown;
-2+ keep the bar), `ShellBottomBarTest` (Robolectric Compose: one/zero tabs render no bar and
-0 dp bottom content padding; two/five tabs render the bar with padding; live shrink to one
-removes it; hi and hi-Latn labels).
+2+ keep the bar; `menuBack` pop / none / open-tab), `ShellBottomBarTest` (Robolectric
+Compose: one/zero tabs render no bar and 0 dp bottom content padding; two/five tabs render
+the bar with padding; live shrink to one removes it; hi and hi-Latn labels), e2e
+`NavSingleModuleEn/Hi/HiLatnTest` on the real shell (booking-only member: no bar, kebab →
+Menu → back arrow returns; member session dropped → five-tab bar back live; 0 → 1 module
+live on the root Menu: the back arrow opens the module). `app/src/androidTest` binds a
+`TestSessionHolder` (production session unless a test overrides it) so the suite can act as
+a non-owner member.

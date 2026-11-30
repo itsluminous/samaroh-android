@@ -81,9 +81,26 @@ class NavPermissionsTest {
             assertThat(tabs).containsExactly(route)
             assertThat(NavPermissions.showsBottomBar(tabs)).isFalse()
             assertThat(NavPermissions.startDestination(tabs)).isEqualTo(route)
-            // The Menu stays reachable from the module: the kebab shows outside the Menu graph.
+            // The Menu stays reachable from the module: the kebab shows on the module's own
+            // destination (it hides only inside the Menu graph).
             assertThat(NavPermissions.showsMenuKebab(listOf(route))).isTrue()
         }
+    }
+
+    @Test
+    fun `menu back arrow pops when pushed over a tab`() {
+        assertThat(NavPermissions.menuBack(hasParent = true, visibleTabs = listOf(BOOKING_ROUTE))).isEqualTo(MenuBack.Pop)
+        assertThat(NavPermissions.menuBack(hasParent = true, visibleTabs = emptyList())).isEqualTo(MenuBack.Pop)
+    }
+
+    @Test
+    fun `root menu gets no arrow without modules and opens the module once one appears (ADR-112)`() {
+        assertThat(NavPermissions.menuBack(hasParent = false, visibleTabs = emptyList())).isNull()
+        // 0 -> 1 live: no bar to tap, so the arrow is the way out.
+        assertThat(NavPermissions.menuBack(hasParent = false, visibleTabs = listOf(FILES_ROUTE)))
+            .isEqualTo(MenuBack.OpenTab(FILES_ROUTE))
+        assertThat(NavPermissions.menuBack(hasParent = false, visibleTabs = listOf(EXPENSES_ROUTE, NOTES_ROUTE)))
+            .isEqualTo(MenuBack.OpenTab(EXPENSES_ROUTE))
     }
 
     @Test

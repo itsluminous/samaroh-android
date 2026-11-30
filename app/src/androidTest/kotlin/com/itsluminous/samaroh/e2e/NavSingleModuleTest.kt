@@ -2,6 +2,7 @@ package com.itsluminous.samaroh.e2e
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,6 +16,7 @@ import com.itsluminous.samaroh.core.model.MemberPermissions
 import com.itsluminous.samaroh.core.model.MemberStatus
 import com.itsluminous.samaroh.core.testing.Fixtures
 import dagger.hilt.android.testing.HiltAndroidTest
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import java.io.File
 import javax.inject.Inject
@@ -76,6 +78,7 @@ abstract class NavSingleModuleTest(
             listOf(
                 R.string.common_nav_booking,
                 R.string.common_nav_expenses,
+                R.string.common_nav_inventory,
                 R.string.files_nav_tab,
                 R.string.notes_nav_tab,
             )
@@ -110,6 +113,60 @@ abstract class NavSingleModuleTest(
         screenshot("nav-multi-booking")
     }
 }
+
+/**
+ * ADR-112, root-Menu leg: a member with NO module starts on the Menu (no bar, no back arrow).
+ * When a sync grants exactly one module live there is still no bar, so the Menu home's back
+ * arrow appears and opens that module.
+ */
+abstract class NavRootMenuGainsModuleTest(
+    localeTag: String,
+) : LocalizedE2eTest(localeTag) {
+    @Inject lateinit var memberRepository: MemberRepository
+
+    @Inject lateinit var sessionHolder: TestSessionHolder
+
+    private fun member(permissions: MemberPermissions) =
+        BusinessMember(
+            id = "00000000-0000-0000-0000-0000000000ce",
+            businessId = Fixtures.BUSINESS_ID,
+            invitedEmail = "member@example.com",
+            userId = MEMBER_USER_ID,
+            displayName = "Member",
+            status = MemberStatus.ACTIVE,
+            permissions = permissions,
+            createdAt = Fixtures.NOW,
+            updatedAt = Fixtures.NOW,
+        )
+
+    override suspend fun seed() {
+        seedOnboardedBusiness()
+        memberRepository.saveMember(member(MemberPermissions()))
+        sessionHolder.override.value = Session(userId = MEMBER_USER_ID, email = "member@example.com")
+    }
+
+    private fun count(description: String): Int =
+        compose.onAllNodesWithContentDescription(description, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    @Test
+    fun rootMenu_gainsOneModuleLive_backArrowOpensIt() {
+        waitForText(string(R.string.menu_home_title))
+        assertThat(count(string(R.string.common_action_close))).isEqualTo(0)
+
+        runBlocking { memberRepository.saveMember(member(MemberPermissions(booking = BookingPermissions(view = true)))) }
+        waitForContentDescription(string(R.string.common_action_close)).tap()
+
+        waitForText(string(R.string.booking_calendar_today))
+        waitForContentDescription(string(R.string.common_nav_menu))
+        assertThat(compose.onAllNodesWithText(string(R.string.common_nav_booking), useUnmergedTree = true).fetchSemanticsNodes()).isEmpty()
+    }
+}
+
+@HiltAndroidTest
+class NavRootMenuGainsModuleEnTest : NavRootMenuGainsModuleTest("en")
+
+@HiltAndroidTest
+class NavRootMenuGainsModuleHiTest : NavRootMenuGainsModuleTest("hi")
 
 @HiltAndroidTest
 class NavSingleModuleEnTest : NavSingleModuleTest("en")
