@@ -243,6 +243,9 @@ fun SamarohApp(
     val businessChoices by viewModel.businessChoices.collectAsStateWithLifecycle()
     val switchInFlight by viewModel.switchInFlight.collectAsStateWithLifecycle()
     var switcherOpen by rememberSaveable { mutableStateOf(false) }
+    // The switcher's pending invitations (ADR-117).
+    val invitationsViewModel: BusinessInvitationsViewModel = hiltViewModel()
+    val switcherInvitations by invitationsViewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val shellScope = rememberCoroutineScope()
     val bookingDeepLinks = remember(activityContext) { ShellEntryPoints.of(activityContext).bookingDeepLinks() }
@@ -335,11 +338,13 @@ fun SamarohApp(
     val businessRouting by viewModel.businessRouting.collectAsStateWithLifecycle()
     // Held on the Create new business page: a reset would drop the business being created.
     val onCreatePage = currentDestination?.route == CREATE_BUSINESS_ROUTE
-    LaunchedEffect(pendingBookingLink, onboarded, visibleTabs, businessRouting, switchInFlight, onCreatePage) {
+    // An invitation being accepted (ADR-117) is about to switch business: hold routing too.
+    val acceptingInvitation = switcherInvitations.accepting
+    LaunchedEffect(pendingBookingLink, onboarded, visibleTabs, businessRouting, switchInFlight, onCreatePage, acceptingInvitation) {
         val link = pendingBookingLink ?: return@LaunchedEffect
         // Cold start: wait for the real active business and usable set, never placeholders.
         val routing = businessRouting ?: return@LaunchedEffect
-        if (!onboarded || switchInFlight || onCreatePage) return@LaunchedEffect
+        if (!onboarded || switchInFlight || onCreatePage || acceptingInvitation) return@LaunchedEffect
         if (BusinessSwitching.reminderNeedsSwitch(link.businessId, routing.activeBusinessId, routing.usableBusinessIds)) {
             link.businessId?.let { viewModel.switchBusiness(it, reminder = link) }
             return@LaunchedEffect
@@ -538,10 +543,8 @@ fun SamarohApp(
 
     // Pending invitations in the switcher (ADR-117): read each time the sheet opens; an
     // accepted one (activated and usable) switches through the ADR-116 path.
-    val invitationsViewModel: BusinessInvitationsViewModel = hiltViewModel()
-    val switcherInvitations by invitationsViewModel.state.collectAsStateWithLifecycle()
     val sheetShown = switcherOpen && !inOnboarding
-    LaunchedEffect(sheetShown) { if (sheetShown) invitationsViewModel.onSheetOpened() }
+    LaunchedEffect(sheetShown) { if (sheetShown) invitationsViewModel.onSheetShown() else invitationsViewModel.onSheetHidden() }
     LaunchedEffect(switcherInvitations.acceptedBusinessId) {
         val id = switcherInvitations.acceptedBusinessId ?: return@LaunchedEffect
         viewModel.switchBusiness(id)

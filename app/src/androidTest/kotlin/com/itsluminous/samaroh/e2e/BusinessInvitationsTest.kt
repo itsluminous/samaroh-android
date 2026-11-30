@@ -50,6 +50,8 @@ private object InvitationFixture {
     const val MANGALAM_ID = "00000000-0000-0000-0000-00000000b0b1"
     const val MY_INVITE_ID = "00000000-0000-0000-0000-0000000000d1"
     const val SITA_INVITE_ID = "00000000-0000-0000-0000-0000000000d2"
+    const val GITA_INVITE_ID = "00000000-0000-0000-0000-0000000000d3"
+    const val ELSEWHERE_ID = "00000000-0000-0000-0000-00000000b0b2"
     const val MY_EMAIL = "owner@example.com"
 
     val me = Session(userId = Fixtures.USER_ID, email = MY_EMAIL)
@@ -89,8 +91,20 @@ private object InvitationFixture {
                 listOf(
                     invited(MY_INVITE_ID, MANGALAM_ID, MY_EMAIL, "Asha"),
                     invited(SITA_INVITE_ID, Fixtures.BUSINESS_ID, "sita@example.com", "Sita"),
+                    // Another person's invitation to a business this account does NOT use: only
+                    // the own-invitation rule (not the usable-set filter) can drop it.
+                    invited(GITA_INVITE_ID, ELSEWHERE_ID, "gita@example.com", "Gita"),
                 ),
         )
+}
+
+/** Waits until [refresher] finished a read after [before] reads, then lets the UI settle. */
+private fun LocalizedE2eTest.awaitReadOf(
+    refresher: TestMembershipRefresher,
+    before: Int,
+) {
+    compose.waitUntil(UI_TIMEOUT_MS) { refresher.reads.get() > before }
+    compose.waitForIdle()
 }
 
 /**
@@ -104,6 +118,8 @@ abstract class SwitcherInvitationsTest(
     @Inject lateinit var sessionHolder: TestSessionHolder
 
     @Inject lateinit var refresher: TestMembershipRefresher
+
+    private fun awaitRead(before: Int) = awaitReadOf(refresher, before)
 
     override suspend fun seed() {
         pinLightTheme()
@@ -121,9 +137,11 @@ abstract class SwitcherInvitationsTest(
         waitForText(string(R.string.onboarding_join_invited_as, "Asha"))
         // Sita's invitation to the business this account owns is never offered.
         assertThat(compose.onAllNodesWithTag(INVITATION_ROW_TEST_TAG, useUnmergedTree = true).fetchSemanticsNodes()).hasSize(1)
-        assertThat(
-            compose.onAllNodesWithText(string(R.string.onboarding_join_invited_as, "Sita"), useUnmergedTree = true).fetchSemanticsNodes(),
-        ).isEmpty()
+        for (name in listOf("Sita", "Gita")) {
+            assertThat(
+                compose.onAllNodesWithText(string(R.string.onboarding_join_invited_as, name), useUnmergedTree = true).fetchSemanticsNodes(),
+            ).isEmpty()
+        }
         val invitationBottom =
             compose
                 .onNodeWithTag(INVITATION_ROW_TEST_TAG, useUnmergedTree = true)
@@ -144,8 +162,10 @@ abstract class SwitcherInvitationsTest(
         screenshotBothThemes("invites-accepted")
 
         // The joined business is now a usable business, not an invitation.
+        val readsBefore = refresher.reads.get()
         openSwitcher("Mangalam Garden")
         awaitRows(2)
+        awaitRead(readsBefore)
         assertThat(compose.onAllNodesWithTag(INVITATIONS_HEADER_TEST_TAG, useUnmergedTree = true).fetchSemanticsNodes()).isEmpty()
     }
 }
@@ -157,6 +177,8 @@ abstract class SwitcherInvitationsOfflineTest(
     @Inject lateinit var sessionHolder: TestSessionHolder
 
     @Inject lateinit var refresher: TestMembershipRefresher
+
+    private fun awaitRead(before: Int) = awaitReadOf(refresher, before)
 
     override suspend fun seed() {
         pinLightTheme()
@@ -170,7 +192,8 @@ abstract class SwitcherInvitationsOfflineTest(
     fun offline_noInvitationsSection_createStillLast() {
         openSwitcher("Sunrise Gardens")
         awaitRows(1)
-        compose.waitForIdle()
+        // Absence only counts once the (failed) read has finished.
+        awaitRead(0)
         assertThat(compose.onAllNodesWithTag(INVITATIONS_HEADER_TEST_TAG, useUnmergedTree = true).fetchSemanticsNodes()).isEmpty()
         assertThat(compose.onAllNodesWithText("Mangalam Garden", useUnmergedTree = true).fetchSemanticsNodes()).isEmpty()
         assertThat(refresher.activated).isEmpty()

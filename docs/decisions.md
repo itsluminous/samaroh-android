@@ -5512,8 +5512,10 @@ invitations at sign in as well as in switcher"; web parity with samaroh-web `a4a
 Extends ADR-116 (Option B sheet; design Option C's invitation row is only the visual
 reference for the rows) and ADR-037 (self-activation, shared migration 004). Supersedes
 "invitations only in onboarding (0 businesses)". No `core:model`/`core:database`/
-repository-interface change, no Room schema bump, no new production DI binding
-(`PendingInvitations` is a constructor-injected class); `TestAuthModule` now binds
+`core:data` repository-interface change, no Room schema bump, no new production DI binding
+(`PendingInvitations` is a constructor-injected class). Additive `core:auth` contract:
+`MembershipRefresher.readMemberships()` (read-only server read, `MembershipSnapshot`,
+`BusinessSummary`) and `pullBusinessIfMissing(id)` (insert-only). `TestAuthModule` now binds
 `MembershipRefresher` to the test-only `TestMembershipRefresher` (production refresher
 unless a test scripts a server). No new string key: reuses `business.invites.*` (shared
 `ce56243`) and `onboarding.join.*`. Guide: the two invitation steps in
@@ -5526,25 +5528,32 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    owner row, live, and either claimed by the caller (`user_id`) or unclaimed and addressed
    to the caller's non-blank email (case-insensitive, not trimmed, as 004), and its business
    is not already usable and not removed.
-2. **Network only.** `load()` always reads the server (`MembershipRefresher.refresh`); a
-   failed read is `Unavailable` and shows no Invitations section (web's failed-read state),
-   never rows cached in Room.
+2. **Network only, read-only.** `load()` always reads the server through
+   `readMemberships()`, which writes NOTHING to Room: `refresh()` replaces local business and
+   member rows and would revert unsynced edits (an offline invoice counter bump) on every
+   switcher open. A failed read is `Unavailable` and shows no Invitations section (web's
+   failed-read state), never rows cached in Room. (The sign-in step reuses the rows the
+   sign-in `refresh()` already read, as before this change.)
 3. **Accept, then select.** `accept()` re-reads and accepts only an id still among the
-   caller's own invitations, activates it (`activateInvite`), pulls the business, and waits
+   caller's own invitations, activates it (`activateInvite`, which stores that row), stores
+   the business row only when the device has none (`pullBusinessIfMissing`, never
+   overwriting), requests an immediate sync (the business's data, both paths), and waits
    (5 s) until it is in the usable set; it selects nothing. The switcher then switches
    through `MainViewModel.switchBusiness` (ADR-116: `select()` refuses a non-usable
    business); onboarding calls `select()` and finishes only when it returns true. A failure
    marks the row with `onboarding.join.accept_failed` and re-reads (offline keeps the row).
-   While an accept runs, the businesses, the other rows and Create are disabled.
+   While an accept runs, the businesses, the other rows and Create are disabled, and the
+   shell holds reminder routing (the accept is about to switch business).
 4. **Switcher.** After the businesses: header `business.invites.title`, one row per
    invitation (mail icon, business name, `onboarding.join.invited_as`, Accept & join;
    without a business name, "Invited as …" once). Create new business stays pinned last.
-   Read each time the sheet opens.
+   Read each time the sheet opens (a rotation is not an open; an accept survives a close).
 5. **After sign-in.** An account with 1+ usable businesses and own pending invitations
    (from the sign-in refresh) gets the `INVITES` step first: `onboarding.join.title`,
    `business.invites.sign_in_subtitle`, cards with Accept & join, then Not now (continues
    as without invitations: picker for 2+ with nothing usable remembered, else the app) and
-   Check again. Back does nothing there (signed in). The picker lists the invitations after
+   Check again. When a re-read leaves no invitation (accepted elsewhere, withdrawn), the step
+   continues as Not now. Back does nothing there (signed in). The picker lists the invitations after
    the businesses, Create last. Email and Google sign-in both pass through it. 0 usable
    keeps the existing join step.
 

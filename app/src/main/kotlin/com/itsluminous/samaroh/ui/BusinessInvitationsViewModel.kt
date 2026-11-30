@@ -25,14 +25,18 @@ data class SwitcherInvitationsState(
     val failedId: String? = null,
     /** Activated and usable: the shell switches to it, then calls [BusinessInvitationsViewModel.acceptedHandled]. */
     val acceptedBusinessId: String? = null,
-)
+) {
+    /** True from Accept & join until the sheet closes: the shell holds reminder routing meanwhile. */
+    val accepting: Boolean get() = acceptingId != null
+}
 
 /**
  * Pending invitations in the business switcher (ADR-117, kupraki 2026-12-01): read from the
- * server each time the sheet opens, never offered from the Room cache (offline shows none,
- * like web's failed read). Accept & join activates one of the account's own invitations and
- * reports its business for the shell to switch to — the switch itself is the ADR-116 path
- * ([MainViewModel.switchBusiness], which `select()`s only a usable business).
+ * server each time the sheet opens (a read-only query: nothing local is overwritten), never
+ * offered from the Room cache (offline shows none, like web's failed read). Accept & join
+ * activates one of the account's own invitations and reports its business for the shell to
+ * switch to — the switch itself is the ADR-116 path ([MainViewModel.switchBusiness], which
+ * `select()`s only a usable business).
  */
 @HiltViewModel
 class BusinessInvitationsViewModel
@@ -46,14 +50,23 @@ class BusinessInvitationsViewModel
         private var loadJob: Job? = null
         private var acceptJob: Job? = null
 
-        /**
-         * The sheet opened: a fresh read; no stale rows or error from an earlier open. An
-         * accept still running (the sheet was recreated) keeps its state.
-         */
-        fun onSheetOpened() {
+        /** Whether the sheet is open; survives a configuration change, so a rotation is not a new open. */
+        private var sheetOpen = false
+
+        /** The sheet is shown: on a real open, a fresh read with no stale rows or error from an earlier open. */
+        fun onSheetShown() {
+            if (sheetOpen) return
+            sheetOpen = true
             if (acceptJob?.isActive == true) return
             _state.value = SwitcherInvitationsState()
             reload()
+        }
+
+        /** The sheet closed: the next show is a new open. An accept still running keeps going. */
+        fun onSheetHidden() {
+            sheetOpen = false
+            loadJob?.cancel()
+            if (acceptJob?.isActive != true) _state.value = SwitcherInvitationsState()
         }
 
         private fun reload() {
@@ -69,13 +82,13 @@ class BusinessInvitationsViewModel
         }
 
         fun accept(invitation: PendingInvitation) {
-            if (_state.value.acceptingId != null) return
+            if (_state.value.acceptingId != null || acceptJob?.isActive == true) return
             loadJob?.cancel()
             _state.update { it.copy(acceptingId = invitation.memberId, failedId = null) }
             acceptJob =
                 viewModelScope.launch {
                     when (val result = pendingInvitations.accept(invitation.memberId)) {
-                        // Rows stay disabled until the shell has switched.
+                        // Rows stay disabled until the sheet closes on the switch.
                         is InvitationAccept.Accepted -> _state.update { it.copy(acceptedBusinessId = result.businessId) }
                         InvitationAccept.Failed -> {
                             _state.update { it.copy(acceptingId = null, failedId = invitation.memberId) }
@@ -87,11 +100,9 @@ class BusinessInvitationsViewModel
                 }
         }
 
-        /**
-         * The shell started the switch to [SwitcherInvitationsState.acceptedBusinessId]. The
-         * row stays accepting (every row disabled) until the sheet closes on the switch.
-         */
+        /** The shell started the switch to [SwitcherInvitationsState.acceptedBusinessId]. */
         fun acceptedHandled() {
             _state.update { it.copy(acceptedBusinessId = null) }
+            if (!sheetOpen) _state.value = SwitcherInvitationsState()
         }
     }

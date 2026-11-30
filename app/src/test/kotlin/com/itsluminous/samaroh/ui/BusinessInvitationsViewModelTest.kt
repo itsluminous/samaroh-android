@@ -3,18 +3,21 @@ package com.itsluminous.samaroh.ui
 import com.google.common.truth.Truth.assertThat
 import com.itsluminous.samaroh.core.auth.MembershipRefreshResult
 import com.itsluminous.samaroh.core.auth.MembershipRefresher
+import com.itsluminous.samaroh.core.auth.MembershipSnapshot
 import com.itsluminous.samaroh.core.auth.PendingInvitations
 import com.itsluminous.samaroh.core.auth.Session
 import com.itsluminous.samaroh.core.auth.SessionHolder
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
+import com.itsluminous.samaroh.core.data.sync.SyncScheduler
 import com.itsluminous.samaroh.core.model.Business
 import com.itsluminous.samaroh.core.model.BusinessMember
 import com.itsluminous.samaroh.core.model.BusinessSettings
 import com.itsluminous.samaroh.core.model.MemberStatus
 import com.itsluminous.samaroh.core.testing.Fixtures
 import com.itsluminous.samaroh.core.testing.MainDispatcherRule
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -24,6 +27,7 @@ import org.junit.Test
 import java.time.Instant
 
 /** ADR-117 switcher Invitations: fresh server read per open, offline shows none, accept reports only after activation. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class BusinessInvitationsViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
@@ -33,6 +37,7 @@ class BusinessInvitationsViewModelTest {
     private val usable = MutableStateFlow(listOf(BusinessChoice(Fixtures.business(id = "biz-own", name = "Sharma Palace"), isOwner = true)))
     private val refresher = Refresher()
     private var selectCalls = 0
+    private var syncRequests = 0
 
     private val viewModel =
         BusinessInvitationsViewModel(
@@ -66,6 +71,14 @@ class BusinessInvitationsViewModelTest {
 
                         override suspend fun saveSettings(settings: BusinessSettings) = Unit
                     },
+                syncScheduler =
+                    object : SyncScheduler {
+                        override fun requestImmediateSync() {
+                            syncRequests++
+                        }
+
+                        override fun ensurePeriodicSync() = Unit
+                    },
             ),
         )
 
@@ -90,9 +103,14 @@ class BusinessInvitationsViewModelTest {
         runTest {
             refresher.result =
                 MembershipRefreshResult.Refreshed(
-                    listOf(pending("inv-mine", "biz-inv"), pending("inv-sita", "biz-own", email = "sita@example.com")),
+                    listOf(
+                        pending("inv-mine", "biz-inv"),
+                        pending("inv-sita", "biz-own", email = "sita@example.com"),
+                        // Not a business the caller uses: only the own-invitation rule can drop it.
+                        pending("inv-other", "biz-elsewhere", email = "gita@example.com"),
+                    ),
                 )
-            viewModel.onSheetOpened()
+            viewModel.onSheetShown()
             advanceUntilIdle()
 
             assertThat(
@@ -105,12 +123,13 @@ class BusinessInvitationsViewModelTest {
     fun `offline the sheet shows no invitations, not the ones read earlier`() =
         runTest {
             refresher.result = MembershipRefreshResult.Refreshed(listOf(pending("inv-mine", "biz-inv")))
-            viewModel.onSheetOpened()
+            viewModel.onSheetShown()
             advanceUntilIdle()
             assertThat(viewModel.state.value.invitations).hasSize(1)
 
             refresher.result = MembershipRefreshResult.Failed(RuntimeException("offline"))
-            viewModel.onSheetOpened()
+            viewModel.onSheetHidden()
+            viewModel.onSheetShown()
             advanceUntilIdle()
             assertThat(viewModel.state.value.invitations).isEmpty()
         }
@@ -123,7 +142,7 @@ class BusinessInvitationsViewModelTest {
                 assertThat(viewModel.state.value.acceptedBusinessId).isNull()
                 usable.value = usable.value + BusinessChoice(Fixtures.business(id = "biz-inv", name = "Mangalam Garden"), isOwner = false)
             }
-            viewModel.onSheetOpened()
+            viewModel.onSheetShown()
             advanceUntilIdle()
             viewModel.accept(
                 viewModel.state.value.invitations
@@ -132,6 +151,7 @@ class BusinessInvitationsViewModelTest {
             advanceUntilIdle()
 
             assertThat(refresher.activated).containsExactly("inv-mine")
+            assertThat(syncRequests).isEqualTo(1)
             assertThat(viewModel.state.value.acceptedBusinessId).isEqualTo("biz-inv")
             // Rows stay disabled while the shell switches.
             assertThat(viewModel.state.value.acceptingId).isEqualTo("inv-mine")
@@ -145,7 +165,7 @@ class BusinessInvitationsViewModelTest {
     fun `a failed accept marks the row, reports nothing and keeps the row offline`() =
         runTest {
             refresher.result = MembershipRefreshResult.Refreshed(listOf(pending("inv-mine", "biz-inv")))
-            viewModel.onSheetOpened()
+            viewModel.onSheetShown()
             advanceUntilIdle()
             refresher.activateResult = false
             viewModel.accept(
@@ -160,10 +180,39 @@ class BusinessInvitationsViewModelTest {
             assertThat(state.failedId).isEqualTo("inv-mine")
             assertThat(state.invitations).hasSize(1)
 
-            // A fresh open clears the error.
-            viewModel.onSheetOpened()
+            // A rotation (shown again while open) keeps it; a fresh open clears it.
+            viewModel.onSheetShown()
+            assertThat(viewModel.state.value.failedId).isEqualTo("inv-mine")
+            viewModel.onSheetHidden()
+            viewModel.onSheetShown()
             advanceUntilIdle()
             assertThat(viewModel.state.value.failedId).isNull()
+        }
+
+    @Test
+    fun `closing and reopening the sheet during an accept keeps the accept`() =
+        runTest {
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(pending("inv-mine", "biz-inv")))
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            refresher.beforeActivate = { gate.await() }
+            refresher.onActivate = {
+                usable.value = usable.value + BusinessChoice(Fixtures.business(id = "biz-inv", name = "Mangalam Garden"), isOwner = false)
+            }
+            viewModel.onSheetShown()
+            advanceUntilIdle()
+            viewModel.accept(
+                viewModel.state.value.invitations
+                    .single(),
+            )
+            advanceUntilIdle()
+            viewModel.onSheetHidden()
+            viewModel.onSheetShown()
+            assertThat(viewModel.state.value.acceptingId).isEqualTo("inv-mine")
+            assertThat(viewModel.state.value.accepting).isTrue()
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertThat(viewModel.state.value.acceptedBusinessId).isEqualTo("biz-inv")
         }
 
     private class Refresher : MembershipRefresher {
@@ -172,9 +221,17 @@ class BusinessInvitationsViewModelTest {
         var onActivate: () -> Unit = {}
         val activated = mutableListOf<String>()
 
-        override suspend fun refresh(): MembershipRefreshResult = result
+        override suspend fun refresh(): MembershipRefreshResult = error("the switcher must never replace local rows")
+
+        override suspend fun readMemberships(): MembershipSnapshot? =
+            (result as? MembershipRefreshResult.Refreshed)?.let { MembershipSnapshot(it.memberships, emptyList()) }
+
+        override suspend fun pullBusinessIfMissing(businessId: String): Boolean = true
+
+        var beforeActivate: suspend () -> Unit = {}
 
         override suspend fun activateInvite(memberId: String): Boolean {
+            beforeActivate()
             activated += memberId
             if (activateResult) onActivate()
             return activateResult

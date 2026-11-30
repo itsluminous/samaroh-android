@@ -32,6 +32,22 @@ sealed interface MembershipRefreshResult {
     ) : MembershipRefreshResult
 }
 
+/** A business as one [MembershipRefresher.readMemberships] read saw it (ADR-117). */
+data class BusinessSummary(
+    val id: String,
+    val name: String,
+    val deleted: Boolean,
+)
+
+/**
+ * One server read of the `business_members` rows RLS lets the caller see, with the
+ * businesses it may read (ADR-117). Applied to nothing: Room is not written.
+ */
+data class MembershipSnapshot(
+    val memberships: List<BusinessMember>,
+    val businesses: List<BusinessSummary>,
+)
+
 /**
  * Client half of the invite-acceptance flow (§3): the server trigger auto-activates a
  * membership when a user signs UP with the invited email; for auth accounts that
@@ -51,6 +67,20 @@ interface MembershipRefresher {
      * success. Returns false offline, signed out, or when the server refuses.
      */
     suspend fun activateInvite(memberId: String): Boolean
+
+    /**
+     * ADR-117: reads memberships and businesses from the server WITHOUT writing Room (a
+     * [refresh] replaces local rows, which would revert unsynced local edits such as an
+     * invoice counter). Null offline, signed out, unconfigured, or when the read fails.
+     */
+    suspend fun readMemberships(): MembershipSnapshot?
+
+    /**
+     * ADR-117: stores [businessId]'s row from the server when this device has none, so a
+     * just-activated membership becomes usable. Never overwrites a local row (it may hold
+     * unsynced edits; the sync engine reconciles). True when the row is on this device after.
+     */
+    suspend fun pullBusinessIfMissing(businessId: String): Boolean
 }
 
 /**
@@ -80,6 +110,40 @@ class SupabaseMembershipRefresher
                 MembershipRefreshResult.Refreshed(members.map { it.toModel() })
             } catch (e: Exception) {
                 MembershipRefreshResult.Failed(e)
+            }
+        }
+
+        override suspend fun readMemberships(): MembershipSnapshot? {
+            val supabase = client ?: return null
+            sessionHolder.session.first() ?: return null
+            return try {
+                val members = supabase.from("business_members").select().decodeList<BusinessMemberWireRow>()
+                val businesses = supabase.from("businesses").select().decodeList<BusinessWireRow>()
+                MembershipSnapshot(
+                    memberships = members.map { it.toModel() },
+                    businesses = businesses.map { BusinessSummary(it.id, it.name, deleted = it.deletedAt != null) },
+                )
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        override suspend fun pullBusinessIfMissing(businessId: String): Boolean {
+            if (businessDao.byId(businessId) != null) return true
+            val supabase = client ?: return false
+            sessionHolder.session.first() ?: return false
+            return try {
+                val row =
+                    supabase
+                        .from("businesses")
+                        .select { filter { eq("id", businessId) } }
+                        .decodeList<BusinessWireRow>()
+                        .firstOrNull() ?: return false
+                // Re-checked: a sync may have written it meanwhile; never replace a local row.
+                if (businessDao.byId(businessId) == null) businessDao.upsert(row.toEntity())
+                true
+            } catch (e: Exception) {
+                false
             }
         }
 

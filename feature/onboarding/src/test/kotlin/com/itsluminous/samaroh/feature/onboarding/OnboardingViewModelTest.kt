@@ -11,6 +11,7 @@ import com.itsluminous.samaroh.core.auth.GoogleIdTokenFetcher
 import com.itsluminous.samaroh.core.auth.GoogleSignInOutcome
 import com.itsluminous.samaroh.core.auth.MembershipRefreshResult
 import com.itsluminous.samaroh.core.auth.MembershipRefresher
+import com.itsluminous.samaroh.core.auth.MembershipSnapshot
 import com.itsluminous.samaroh.core.auth.PendingInvitation
 import com.itsluminous.samaroh.core.auth.PendingInvitations
 import com.itsluminous.samaroh.core.auth.Session
@@ -30,6 +31,7 @@ import com.itsluminous.samaroh.core.model.EventType
 import com.itsluminous.samaroh.core.model.MemberStatus
 import com.itsluminous.samaroh.core.testing.MainDispatcherRule
 import com.itsluminous.samaroh.feature.onboarding.logo.LogoProcessor
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -100,7 +102,7 @@ class OnboardingViewModelTest {
             syncAuthGate = fakeAuthGate,
             businessSelector = selector,
             selectionStore = selectionStore,
-            pendingInvitations = PendingInvitations(fakeRefresher, fakeSessionHolder, selector, fakeBusinessRepo),
+            pendingInvitations = PendingInvitations(fakeRefresher, fakeSessionHolder, selector, fakeBusinessRepo, fakeSyncScheduler),
         )
     }
 
@@ -753,6 +755,9 @@ class OnboardingViewModelTest {
                 listOf(
                     pendingRow("biz-inv"),
                     pendingRow("biz-0", id = "inv-sita", email = "sita@example.com"),
+                    // Another person's row in a business the caller does NOT use: only the
+                    // own-invitation rule can drop it.
+                    pendingRow("biz-elsewhere", id = "inv-gita", email = "gita@example.com"),
                 ),
             )
         // The server activation makes the membership usable (what the real refresh pulls).
@@ -893,6 +898,7 @@ class OnboardingViewModelTest {
             assertThat(selectionStore.id.value).isNotEqualTo("biz-inv")
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `an activation whose business never becomes usable selects nothing`() =
         runTest {
@@ -922,7 +928,25 @@ class OnboardingViewModelTest {
             vm.acceptPendingInvitation(PendingInvitation("inv-sita", "biz-0", "Sharma Palace", "Sita"))
 
             assertThat(fakeRefresher.activatedMemberIds).isEmpty()
-            assertThat(vm.uiState.value.failedInvitationId).isEqualTo("inv-sita")
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.INVITES)
+            assertThat(
+                vm.uiState.value.pendingInvitations
+                    .map { it.memberId },
+            ).containsExactly("inv-biz-inv")
+        }
+
+    @Test
+    fun `Check again with no invitations left continues into the app`() =
+        runTest {
+            seedOwnerWithInvitation()
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            // Accepted on another device meanwhile: no pending row any more.
+            fakeRefresher.result = MembershipRefreshResult.Refreshed(emptyList())
+            vm.recheckInvitations()
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo("biz-0")
         }
 
     @Test
@@ -1017,6 +1041,11 @@ private class FakeMembershipRefresher : MembershipRefresher {
     var selectionAtActivation: String? = null
 
     override suspend fun refresh(): MembershipRefreshResult = result
+
+    override suspend fun readMemberships(): MembershipSnapshot? =
+        (result as? MembershipRefreshResult.Refreshed)?.let { MembershipSnapshot(it.memberships, emptyList()) }
+
+    override suspend fun pullBusinessIfMissing(businessId: String): Boolean = true
 
     override suspend fun activateInvite(memberId: String): Boolean {
         activatedMemberIds += memberId

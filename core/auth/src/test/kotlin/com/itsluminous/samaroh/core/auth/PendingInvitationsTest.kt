@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
+import com.itsluminous.samaroh.core.data.sync.SyncScheduler
 import com.itsluminous.samaroh.core.model.Business
 import com.itsluminous.samaroh.core.model.BusinessMember
 import com.itsluminous.samaroh.core.model.BusinessSettings
@@ -27,6 +28,7 @@ class PendingInvitationsTest {
     private val usable = MutableStateFlow<List<BusinessChoice>>(emptyList())
     private val businesses = mutableMapOf<String, Business>()
     private val refresher = ScriptedRefresher()
+    private var syncRequests = 0
 
     private val invitations =
         PendingInvitations(
@@ -58,6 +60,14 @@ class PendingInvitationsTest {
                     override fun settings(businessId: String): Flow<BusinessSettings?> = MutableStateFlow(null)
 
                     override suspend fun saveSettings(settings: BusinessSettings) = Unit
+                },
+            syncScheduler =
+                object : SyncScheduler {
+                    override fun requestImmediateSync() {
+                        syncRequests++
+                    }
+
+                    override fun ensurePeriodicSync() = Unit
                 },
         )
 
@@ -158,6 +168,24 @@ class PendingInvitationsTest {
 
             assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Accepted("b1"))
             assertThat(refresher.activated).containsExactly("m1")
+            assertThat(refresher.pulled).containsExactly("b1")
+            assertThat(syncRequests).isEqualTo(1)
+            // Read-only: nothing local was replaced (M1).
+            assertThat(refresher.refreshes).isEqualTo(0)
+        }
+
+    @Test
+    fun `load is read-only and names a business the device does not have from the read`() =
+        runTest {
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(row("m1", "b-new")))
+            refresher.readBusinesses = listOf(BusinessSummary("b-new", "Mangalam Garden", deleted = false))
+
+            val load = invitations.load() as InvitationsLoad.Loaded
+
+            assertThat(load.invitations.single().businessName).isEqualTo("Mangalam Garden")
+            assertThat(refresher.refreshes).isEqualTo(0)
+            refresher.readBusinesses = listOf(BusinessSummary("b-new", "Mangalam Garden", deleted = true))
+            assertThat((invitations.load() as InvitationsLoad.Loaded).invitations).isEmpty()
         }
 
     @Test
@@ -190,8 +218,24 @@ class PendingInvitationsTest {
         var activateResult = true
         var onActivate: () -> Unit = {}
         val activated = mutableListOf<String>()
+        val pulled = mutableListOf<String>()
+        var refreshes = 0
 
-        override suspend fun refresh(): MembershipRefreshResult = result
+        /** Businesses the read returns (names the device may not have yet). */
+        var readBusinesses: List<BusinessSummary> = emptyList()
+
+        override suspend fun refresh(): MembershipRefreshResult {
+            refreshes++
+            return result
+        }
+
+        override suspend fun readMemberships(): MembershipSnapshot? =
+            (result as? MembershipRefreshResult.Refreshed)?.let { MembershipSnapshot(it.memberships, readBusinesses) }
+
+        override suspend fun pullBusinessIfMissing(businessId: String): Boolean {
+            pulled += businessId
+            return true
+        }
 
         override suspend fun activateInvite(memberId: String): Boolean {
             activated += memberId

@@ -367,12 +367,29 @@ class OnboardingViewModel
             if (_uiState.value.isBusy) return
             viewModelScope.launch {
                 _uiState.value = _uiState.value.copy(isBusy = true, failedInvitationId = null)
-                val load = pendingInvitations.load()
-                _uiState.value =
-                    _uiState.value.copy(
-                        isBusy = false,
-                        pendingInvitations = (load as? InvitationsLoad.Loaded)?.invitations ?: _uiState.value.pendingInvitations,
-                    )
+                val load = pendingInvitations.load() as? InvitationsLoad.Loaded
+                showInvitationsOrContinue(load?.invitations ?: _uiState.value.pendingInvitations)
+            }
+        }
+
+        /**
+         * After a re-read: the invitations step with [invitations], or — none left (accepted
+         * elsewhere, withdrawn) — on into the app as Not now would. Other steps just update.
+         */
+        private suspend fun showInvitationsOrContinue(
+            invitations: List<PendingInvitation>,
+            failedInvitationId: String? = null,
+        ) {
+            _uiState.value =
+                _uiState.value.copy(
+                    isBusy = false,
+                    acceptingInvitationId = null,
+                    failedInvitationId = failedInvitationId?.takeIf { id -> invitations.any { it.memberId == id } },
+                    pendingInvitations = invitations,
+                )
+            if (_uiState.value.step == OnboardingStep.INVITES && invitations.isEmpty()) {
+                _uiState.value = _uiState.value.copy(isBusy = true)
+                continueIntoApp()
             }
         }
 
@@ -389,7 +406,7 @@ class OnboardingViewModel
             viewModelScope.launch {
                 val accepted = pendingInvitations.accept(invitation.memberId) as? InvitationAccept.Accepted
                 if (accepted != null && businessSelector.select(accepted.businessId)) {
-                    syncScheduler.requestImmediateSync()
+                    // PendingInvitations.accept already asked for the sync of its data.
                     _uiState.value =
                         _uiState.value.copy(
                             isBusy = false,
@@ -400,13 +417,7 @@ class OnboardingViewModel
                 }
                 // It may have been withdrawn or accepted elsewhere: re-read (offline keeps the list).
                 val reload = pendingInvitations.load() as? InvitationsLoad.Loaded
-                _uiState.value =
-                    _uiState.value.copy(
-                        isBusy = false,
-                        acceptingInvitationId = null,
-                        failedInvitationId = invitation.memberId,
-                        pendingInvitations = reload?.invitations ?: _uiState.value.pendingInvitations,
-                    )
+                showInvitationsOrContinue(reload?.invitations ?: _uiState.value.pendingInvitations, invitation.memberId)
             }
         }
 
