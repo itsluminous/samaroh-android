@@ -5537,8 +5537,11 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
 3. **Accept, then select.** `accept()` re-reads and accepts only an id still among the
    caller's own invitations, activates it (`activateInvite`, which stores that row), stores
    the business row only when the device has none (`pullBusinessIfMissing`, never
-   overwriting), requests an immediate sync (the business's data, both paths), and waits
-   (5 s) until it is in the usable set; it selects nothing. The switcher then switches
+   overwriting), requests a NEW sync run (`requestSyncOnLocalChange`, REPLACE: the sign-in
+   sync may still be running from before the activation, and `requestImmediateSync` keeps
+   it), and waits (5 s) until it is in the usable set; it selects nothing. Activated but not
+   usable in time (the business row could not be stored): no selection; the invitation is no
+   longer pending, so the step continues as Not now and the business appears after a sync. The switcher then switches
    through `MainViewModel.switchBusiness` (ADR-116: `select()` refuses a non-usable
    business); onboarding calls `select()` and finishes only when it returns true. A failure
    marks the row with `onboarding.join.accept_failed` and re-reads (offline keeps the row).
@@ -5557,7 +5560,8 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    the businesses, Create last. Email and Google sign-in both pass through it. 0 usable
    keeps the existing join step.
 
-**Tests.** Feature, not a defect: no red-first test. Unit: `PendingInvitationsTest` (own
+**Tests.** Feature, not a defect: no red-first test. Unit: `SupabaseMembershipRefresherReadTest`
+(read writes nothing; a local business row is never replaced), `PendingInvitationsTest` (own
 rows only incl. an owner's view of others', untrimmed email, claimed by another; usable,
 removed, blank email; offline/signed-out/unconfigured unavailable; accept activates then
 reports; another person's id never activated; failures), `OnboardingViewModelTest`

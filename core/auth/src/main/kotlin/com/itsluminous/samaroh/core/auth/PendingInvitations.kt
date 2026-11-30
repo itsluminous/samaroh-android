@@ -70,24 +70,22 @@ class PendingInvitations
         suspend fun load(): InvitationsLoad {
             val snapshot = membershipRefresher.readMemberships() ?: return InvitationsLoad.Unavailable
             val read = snapshot.businesses.associateBy { it.id }
-            return InvitationsLoad.Loaded(
-                own(snapshot.memberships) { id ->
-                    read[id]?.let { it.name to it.deleted } ?: businessRepository.business(id)?.let { it.name to (it.deletedAt != null) }
-                },
-            )
+            return InvitationsLoad.Loaded(own(snapshot.memberships) { id -> read[id] ?: localBusiness(id) })
         }
 
         /**
          * The account's own pending invitations among [memberships] — rows a sign-in
          * [MembershipRefresher.refresh] just read and stored. Empty when signed out.
          */
-        suspend fun ownPending(memberships: List<BusinessMember>): List<PendingInvitation> =
-            own(memberships) { id -> businessRepository.business(id)?.let { it.name to (it.deletedAt != null) } }
+        suspend fun ownPending(memberships: List<BusinessMember>): List<PendingInvitation> = own(memberships, ::localBusiness)
 
-        /** [businessOf]: name and removed flag of a business, or null when unknown. */
+        private suspend fun localBusiness(id: String): BusinessSummary? =
+            businessRepository.business(id)?.let { BusinessSummary(it.id, it.name, deleted = it.deletedAt != null) }
+
+        /** [businessOf]: the business as known (server read, else this device), or null when unknown. */
         private suspend fun own(
             memberships: List<BusinessMember>,
-            businessOf: suspend (String) -> Pair<String, Boolean>?,
+            businessOf: suspend (String) -> BusinessSummary?,
         ): List<PendingInvitation> {
             val session = sessionHolder.session.first() ?: return emptyList()
             val usable =
@@ -100,11 +98,11 @@ class PendingInvitations
                 .mapNotNull { member ->
                     val business = businessOf(member.businessId)
                     // A removed business is not offered.
-                    if (business?.second == true) return@mapNotNull null
+                    if (business?.deleted == true) return@mapNotNull null
                     PendingInvitation(
                         memberId = member.id,
                         businessId = member.businessId,
-                        businessName = business?.first?.ifBlank { null },
+                        businessName = business?.name?.ifBlank { null },
                         displayName = member.displayName,
                     )
                 }.distinctBy { it.businessId }
@@ -116,13 +114,17 @@ class PendingInvitations
          * which stores the activated row), stores the business row when the device has none,
          * asks for a sync (the business's data), and waits until it is usable. Nothing is
          * selected here: the caller selects [InvitationAccept.Accepted.businessId] afterwards.
+         * Activated but not usable in time (the business row could not be stored): Failed —
+         * the invitation is no longer pending, and the business appears after the next sync.
          */
         suspend fun accept(memberId: String): InvitationAccept {
             val current = load() as? InvitationsLoad.Loaded ?: return InvitationAccept.Failed
             val invitation = current.invitations.firstOrNull { it.memberId == memberId } ?: return InvitationAccept.Failed
             if (!membershipRefresher.activateInvite(invitation.memberId)) return InvitationAccept.Failed
             membershipRefresher.pullBusinessIfMissing(invitation.businessId)
-            syncScheduler.requestImmediateSync()
+            // A NEW run for the joined business's data: the sign-in sync may still be running
+            // (it ran while the account was only invited), and requestImmediateSync keeps it.
+            syncScheduler.requestSyncOnLocalChange()
             val usable =
                 withTimeoutOrNull(USABLE_TIMEOUT_MS) {
                     businessSelector.usableBusinesses.first { list -> list.any { it.business.id == invitation.businessId } }

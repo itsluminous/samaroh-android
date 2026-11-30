@@ -9,6 +9,7 @@ import com.itsluminous.samaroh.core.model.MemberPermissions
 import com.itsluminous.samaroh.core.model.MemberStatus
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -123,6 +124,8 @@ class SupabaseMembershipRefresher
                     memberships = members.map { it.toModel() },
                     businesses = businesses.map { BusinessSummary(it.id, it.name, deleted = it.deletedAt != null) },
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 null
             }
@@ -142,6 +145,8 @@ class SupabaseMembershipRefresher
                 // Re-checked: a sync may have written it meanwhile; never replace a local row.
                 if (businessDao.byId(businessId) == null) businessDao.upsert(row.toEntity())
                 true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 false
             }

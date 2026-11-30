@@ -915,8 +915,10 @@ class OnboardingViewModelTest {
 
             assertThat(fakeRefresher.activatedMemberIds).containsExactly("inv-biz-inv")
             assertThat(selectionStore.id.value).isNotEqualTo("biz-inv")
-            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.INVITES)
-            assertThat(vm.uiState.value.failedInvitationId).isEqualTo("inv-biz-inv")
+            // Activated on the server, so no longer pending: the step goes on into the business
+            // already open; the joined one appears after the next sync.
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo("biz-0")
         }
 
     @Test
@@ -933,6 +935,24 @@ class OnboardingViewModelTest {
                 vm.uiState.value.pendingInvitations
                     .map { it.memberId },
             ).containsExactly("inv-biz-inv")
+        }
+
+    @Test
+    fun `Not now after a failed accept still goes into the business`() =
+        runTest {
+            seedOwnerWithInvitation()
+            fakeRefresher.activateResult = false
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.acceptPendingInvitation(
+                vm.uiState.value.pendingInvitations
+                    .single(),
+            )
+            vm.skipInvitations()
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo("biz-0")
+            assertThat(selectionStore.id.value).isNotEqualTo("biz-inv")
         }
 
     @Test
@@ -1049,8 +1069,20 @@ private class FakeMembershipRefresher : MembershipRefresher {
 
     override suspend fun activateInvite(memberId: String): Boolean {
         activatedMemberIds += memberId
-        if (activateResult) onActivate(memberId)
+        if (activateResult) {
+            flipActive(memberId)
+            onActivate(memberId)
+        }
         return activateResult
+    }
+
+    /** Like the server: a successful activation makes the row ACTIVE for the caller. */
+    private fun flipActive(memberId: String) {
+        val read = result as? MembershipRefreshResult.Refreshed ?: return
+        result =
+            MembershipRefreshResult.Refreshed(
+                read.memberships.map { if (it.id == memberId) it.copy(status = MemberStatus.ACTIVE, userId = "uid-1") else it },
+            )
     }
 }
 

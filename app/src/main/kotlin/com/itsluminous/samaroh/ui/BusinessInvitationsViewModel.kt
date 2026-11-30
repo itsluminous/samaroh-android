@@ -66,7 +66,8 @@ class BusinessInvitationsViewModel
         fun onSheetHidden() {
             sheetOpen = false
             loadJob?.cancel()
-            if (acceptJob?.isActive != true) _state.value = SwitcherInvitationsState()
+            // An accept still running, or accepted and not yet switched to, is kept.
+            if (acceptJob?.isActive != true && _state.value.acceptedBusinessId == null) _state.value = SwitcherInvitationsState()
         }
 
         private fun reload() {
@@ -91,10 +92,16 @@ class BusinessInvitationsViewModel
                         // Rows stay disabled until the sheet closes on the switch.
                         is InvitationAccept.Accepted -> _state.update { it.copy(acceptedBusinessId = result.businessId) }
                         InvitationAccept.Failed -> {
-                            _state.update { it.copy(acceptingId = null, failedId = invitation.memberId) }
-                            // It may have been withdrawn or accepted elsewhere: re-read; offline keeps the row and its error.
+                            // It may have been withdrawn or accepted elsewhere: re-read (the row
+                            // stays busy meanwhile); offline keeps the row and its error.
                             val reload = pendingInvitations.load() as? InvitationsLoad.Loaded
-                            if (reload != null) _state.update { it.copy(invitations = reload.invitations) }
+                            _state.update {
+                                it.copy(
+                                    acceptingId = null,
+                                    failedId = invitation.memberId,
+                                    invitations = reload?.invitations ?: it.invitations,
+                                )
+                            }
                         }
                     }
                 }

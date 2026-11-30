@@ -17,6 +17,7 @@ import com.itsluminous.samaroh.core.model.BusinessSettings
 import com.itsluminous.samaroh.core.model.MemberStatus
 import com.itsluminous.samaroh.core.testing.Fixtures
 import com.itsluminous.samaroh.core.testing.MainDispatcherRule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,7 +194,7 @@ class BusinessInvitationsViewModelTest {
     fun `closing and reopening the sheet during an accept keeps the accept`() =
         runTest {
             refresher.result = MembershipRefreshResult.Refreshed(listOf(pending("inv-mine", "biz-inv")))
-            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
             refresher.beforeActivate = { gate.await() }
             refresher.onActivate = {
                 usable.value = usable.value + BusinessChoice(Fixtures.business(id = "biz-inv", name = "Mangalam Garden"), isOwner = false)
@@ -215,6 +216,34 @@ class BusinessInvitationsViewModelTest {
             assertThat(viewModel.state.value.acceptedBusinessId).isEqualTo("biz-inv")
         }
 
+    @Test
+    fun `an accept that finishes after the sheet closed is still reported for the switch`() =
+        runTest {
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(pending("inv-mine", "biz-inv")))
+            val gate = CompletableDeferred<Unit>()
+            refresher.beforeActivate = { gate.await() }
+            refresher.onActivate = {
+                usable.value = usable.value + BusinessChoice(Fixtures.business(id = "biz-inv", name = "Mangalam Garden"), isOwner = false)
+            }
+            viewModel.onSheetShown()
+            advanceUntilIdle()
+            viewModel.accept(
+                viewModel.state.value.invitations
+                    .single(),
+            )
+            advanceUntilIdle()
+            viewModel.onSheetHidden()
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertThat(viewModel.state.value.acceptedBusinessId).isEqualTo("biz-inv")
+
+            // Closing again before the shell consumed it keeps it too.
+            viewModel.onSheetHidden()
+            assertThat(viewModel.state.value.acceptedBusinessId).isEqualTo("biz-inv")
+            viewModel.acceptedHandled()
+            assertThat(viewModel.state.value).isEqualTo(SwitcherInvitationsState())
+        }
+
     private class Refresher : MembershipRefresher {
         var result: MembershipRefreshResult = MembershipRefreshResult.Refreshed(emptyList())
         var activateResult = true
@@ -233,8 +262,20 @@ class BusinessInvitationsViewModelTest {
         override suspend fun activateInvite(memberId: String): Boolean {
             beforeActivate()
             activated += memberId
-            if (activateResult) onActivate()
+            if (activateResult) {
+                flipActive(memberId)
+                onActivate()
+            }
             return activateResult
+        }
+
+        /** Like the server: a successful activation makes the row ACTIVE for the caller. */
+        private fun flipActive(memberId: String) {
+            val read = result as? MembershipRefreshResult.Refreshed ?: return
+            result =
+                MembershipRefreshResult.Refreshed(
+                    read.memberships.map { if (it.id == memberId) it.copy(status = MemberStatus.ACTIVE, userId = "me-uid") else it },
+                )
         }
     }
 }

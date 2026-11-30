@@ -209,6 +209,7 @@ class PendingInvitationsTest {
             assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Failed)
 
             refresher.activateResult = true
+            // Activated, but the business never becomes usable on this device.
             assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Failed)
             assertThat(refresher.activated).containsExactly("m1", "m1")
         }
@@ -239,8 +240,20 @@ class PendingInvitationsTest {
 
         override suspend fun activateInvite(memberId: String): Boolean {
             activated += memberId
-            if (activateResult) onActivate()
+            if (activateResult) {
+                flipActive(memberId)
+                onActivate()
+            }
             return activateResult
+        }
+
+        /** Like the server: a successful activation makes the row ACTIVE for the caller. */
+        private fun flipActive(memberId: String) {
+            val read = result as? MembershipRefreshResult.Refreshed ?: return
+            result =
+                MembershipRefreshResult.Refreshed(
+                    read.memberships.map { if (it.id == memberId) it.copy(status = MemberStatus.ACTIVE, userId = "me-uid") else it },
+                )
         }
     }
 }
