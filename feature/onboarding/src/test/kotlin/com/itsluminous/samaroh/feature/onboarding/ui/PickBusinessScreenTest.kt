@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.itsluminous.samaroh.core.auth.PendingInvitation
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
 import com.itsluminous.samaroh.core.designsystem.theme.SamarohTheme
 import com.itsluminous.samaroh.core.i18n.R
@@ -59,6 +60,38 @@ class PickBusinessScreenTest {
         assertThat(picked).containsExactly("biz-c")
         compose.onNodeWithTag(CREATE_BUSINESS_ROW_TEST_TAG, useUnmergedTree = true).performClick()
         assertThat(creates).isEqualTo(1)
+    }
+
+    @Test
+    fun `invitations come after the businesses and before Create new business`() {
+        val accepted = mutableListOf<String>()
+        compose.setContent {
+            SamarohTheme {
+                PickBusinessScreen(
+                    businesses = choices,
+                    onPick = {},
+                    onCreate = {},
+                    invitations = listOf(PendingInvitation("inv-1", "biz-inv", "Mangalam Garden", "Ravi")),
+                    onAcceptInvitation = { accepted += it.memberId },
+                )
+            }
+        }
+        val lastBusiness =
+            compose
+                .onAllNodesWithTag(BUSINESS_ROW_TEST_TAG, useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .maxOf { it.boundsInRoot.bottom }
+        val header = compose.onNodeWithTag(INVITATIONS_HEADER_TEST_TAG, useUnmergedTree = true).fetchSemanticsNode()
+        val row = compose.onNodeWithTag(INVITATION_ROW_TEST_TAG, useUnmergedTree = true).fetchSemanticsNode()
+        val createTop =
+            compose
+                .onNodeWithTag(CREATE_BUSINESS_ROW_TEST_TAG, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        assertThat(header.boundsInRoot.top).isAtLeast(lastBusiness)
+        assertThat(row.boundsInRoot.bottom).isAtMost(createTop)
+        compose.onNodeWithText(context.getString(R.string.onboarding_join_accept)).performClick()
+        assertThat(accepted).containsExactly("inv-1")
     }
 
     @Test

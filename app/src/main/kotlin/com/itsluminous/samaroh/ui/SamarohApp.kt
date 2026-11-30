@@ -536,11 +536,26 @@ fun SamarohApp(
         )
     }
 
-    if (switcherOpen && !inOnboarding) {
+    // Pending invitations in the switcher (ADR-117): read each time the sheet opens; an
+    // accepted one (activated and usable) switches through the ADR-116 path.
+    val invitationsViewModel: BusinessInvitationsViewModel = hiltViewModel()
+    val switcherInvitations by invitationsViewModel.state.collectAsStateWithLifecycle()
+    val sheetShown = switcherOpen && !inOnboarding
+    LaunchedEffect(sheetShown) { if (sheetShown) invitationsViewModel.onSheetOpened() }
+    LaunchedEffect(switcherInvitations.acceptedBusinessId) {
+        val id = switcherInvitations.acceptedBusinessId ?: return@LaunchedEffect
+        viewModel.switchBusiness(id)
+        invitationsViewModel.acceptedHandled()
+    }
+    if (sheetShown) {
         BusinessSwitcherSheet(
             businesses = businessChoices,
             currentBusinessId = activeBusinessId,
             enabled = !switchInFlight,
+            invitations = switcherInvitations.invitations,
+            onAcceptInvitation = invitationsViewModel::accept,
+            acceptingInvitationId = switcherInvitations.acceptingId,
+            failedInvitationId = switcherInvitations.failedId,
             onSelect = { id ->
                 if (id == activeBusinessId) switcherOpen = false else viewModel.switchBusiness(id)
             },

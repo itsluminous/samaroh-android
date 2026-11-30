@@ -10,8 +10,12 @@ import com.itsluminous.samaroh.core.auth.AuthRepository
 import com.itsluminous.samaroh.core.auth.AuthResult
 import com.itsluminous.samaroh.core.auth.GoogleIdTokenFetcher
 import com.itsluminous.samaroh.core.auth.GoogleSignInOutcome
+import com.itsluminous.samaroh.core.auth.InvitationAccept
+import com.itsluminous.samaroh.core.auth.InvitationsLoad
 import com.itsluminous.samaroh.core.auth.MembershipRefreshResult
 import com.itsluminous.samaroh.core.auth.MembershipRefresher
+import com.itsluminous.samaroh.core.auth.PendingInvitation
+import com.itsluminous.samaroh.core.auth.PendingInvitations
 import com.itsluminous.samaroh.core.auth.Session
 import com.itsluminous.samaroh.core.auth.SessionHolder
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
@@ -47,6 +51,12 @@ enum class OnboardingStep {
     LANGUAGE,
     WELCOME,
     SIGN_IN,
+
+    /**
+     * After-sign-in invitations (ADR-117): the account can already use a business AND has
+     * pending invitations. Accept & join, Not now (continues as without them), Check again.
+     */
+    INVITES,
 
     /** First-sign-in business picker (ADR-116): 2+ usable businesses, none remembered. */
     PICK_BUSINESS,
@@ -107,6 +117,16 @@ data class OnboardingUiState(
      * queued changes sync automatically after signing back in.
      */
     val signedOutNotice: Boolean = false,
+    /**
+     * ADR-117: the account's own pending invitations for an account that can already use a
+     * business — the INVITES step and the picker's Invitations section. From a server read
+     * only (empty offline); never another person's invitation.
+     */
+    val pendingInvitations: List<PendingInvitation> = emptyList(),
+    /** The invitation being accepted (its button reads Loading…; every other row waits). */
+    val acceptingInvitationId: String? = null,
+    /** The invitation whose last accept failed (onboarding.join.accept_failed on that row). */
+    val failedInvitationId: String? = null,
 )
 
 @HiltViewModel
@@ -129,6 +149,7 @@ class OnboardingViewModel
         syncAuthGate: SyncAuthGate,
         private val businessSelector: ActiveBusinessSelector,
         private val selectionStore: ActiveBusinessSelectionStore,
+        private val pendingInvitations: PendingInvitations,
     ) : ViewModel() {
         /** Entered directly at sign-in (post-sign-out landing, ADR-040; re-sign-in, ADR-089). */
         private val startedAtSignIn = savedStateHandle.get<Boolean>(ONBOARDING_ARG_START_AT_SIGN_IN) == true
@@ -277,31 +298,116 @@ class OnboardingViewModel
             // business, so skip straight to done (the shell lands on the calendar and the
             // sync engine backfills the rest).
             val existingBusinessId = session?.let { existingBusinessId(it, memberships) }
-            // ADR-116: with two or more usable businesses and no usable remembered choice on
-            // this device, ask which one to open; exactly one is loaded (and remembered).
+            signInBusinessId = existingBusinessId
             val usable = if (session != null) businessSelector.usableBusinesses.first() else emptyList()
             if (existingBusinessId != null || usable.isNotEmpty()) {
-                val storedId = selectionStore.selectedBusinessId.first()
-                val storedUsable = usable.any { it.business.id == storedId }
-                if (usable.size >= 2 && !storedUsable) {
-                    _uiState.value = _uiState.value.copy(isBusy = false, step = OnboardingStep.PICK_BUSINESS)
+                // ADR-117: the account's own pending invitations first, from the rows the
+                // refresh above just read (none offline: the refresh failed).
+                val invitations = pendingInvitations.ownPending(memberships)
+                if (invitations.isNotEmpty()) {
+                    _uiState.value =
+                        _uiState.value.copy(
+                            isBusy = false,
+                            step = OnboardingStep.INVITES,
+                            pendingInvitations = invitations,
+                            acceptingInvitationId = null,
+                            failedInvitationId = null,
+                        )
                     return
                 }
-                // Exactly one: remember it, unless a usable choice is remembered already.
-                val single =
-                    usable
-                        .takeUnless { storedUsable }
-                        ?.singleOrNull()
-                        ?.business
-                        ?.id
-                        ?.takeIf { businessSelector.select(it) }
-                val opened = if (storedUsable) storedId else single ?: existingBusinessId
-                _uiState.value =
-                    _uiState.value.copy(isBusy = false, activeBusinessId = opened, step = OnboardingStep.DONE)
+                continueIntoApp()
                 return
             }
             val invites = invitesFrom(session, memberships)
             _uiState.value = _uiState.value.copy(isBusy = false, step = OnboardingStep.FORK, invites = invites)
+        }
+
+        /** The business found at sign-in (an active membership or an owned business), for [continueIntoApp]. */
+        private var signInBusinessId: String? = null
+
+        /**
+         * Into the app for an account that can use a business (ADR-116): with two or more
+         * usable businesses and no usable remembered choice on this device, ask which one to
+         * open; exactly one is loaded (and remembered).
+         */
+        private suspend fun continueIntoApp() {
+            val usable = businessSelector.usableBusinesses.first()
+            val storedId = selectionStore.selectedBusinessId.first()
+            val storedUsable = usable.any { it.business.id == storedId }
+            if (usable.size >= 2 && !storedUsable) {
+                _uiState.value = _uiState.value.copy(isBusy = false, step = OnboardingStep.PICK_BUSINESS)
+                return
+            }
+            // Exactly one: remember it, unless a usable choice is remembered already.
+            val single =
+                usable
+                    .takeUnless { storedUsable }
+                    ?.singleOrNull()
+                    ?.business
+                    ?.id
+                    ?.takeIf { businessSelector.select(it) }
+            val opened = if (storedUsable) storedId else single ?: signInBusinessId
+            _uiState.value =
+                _uiState.value.copy(isBusy = false, activeBusinessId = opened, step = OnboardingStep.DONE)
+        }
+
+        // ---- Invitations for an account that already has a business (ADR-117) ----
+
+        /** Not now on the invitations step: continue as without invitations (they stay in the switcher). */
+        fun skipInvitations() {
+            if (_uiState.value.isBusy) return
+            viewModelScope.launch {
+                _uiState.value = _uiState.value.copy(isBusy = true, failedInvitationId = null)
+                continueIntoApp()
+            }
+        }
+
+        /** Check again on the invitations step: re-reads them (offline keeps the list shown). */
+        fun recheckInvitations() {
+            if (_uiState.value.isBusy) return
+            viewModelScope.launch {
+                _uiState.value = _uiState.value.copy(isBusy = true, failedInvitationId = null)
+                val load = pendingInvitations.load()
+                _uiState.value =
+                    _uiState.value.copy(
+                        isBusy = false,
+                        pendingInvitations = (load as? InvitationsLoad.Loaded)?.invitations ?: _uiState.value.pendingInvitations,
+                    )
+            }
+        }
+
+        /**
+         * Accept & join on the invitations step or the picker: activates the invitation
+         * server-side (only one of the account's own, re-checked by [PendingInvitations.accept]),
+         * then selects that business — never before it is activated and usable — and opens it.
+         * A failure marks the row and re-reads the list.
+         */
+        fun acceptPendingInvitation(invitation: PendingInvitation) {
+            val state = _uiState.value
+            if (state.isBusy || state.acceptingInvitationId != null) return
+            _uiState.value = state.copy(isBusy = true, acceptingInvitationId = invitation.memberId, failedInvitationId = null)
+            viewModelScope.launch {
+                val accepted = pendingInvitations.accept(invitation.memberId) as? InvitationAccept.Accepted
+                if (accepted != null && businessSelector.select(accepted.businessId)) {
+                    syncScheduler.requestImmediateSync()
+                    _uiState.value =
+                        _uiState.value.copy(
+                            isBusy = false,
+                            activeBusinessId = accepted.businessId,
+                            step = OnboardingStep.DONE,
+                        )
+                    return@launch
+                }
+                // It may have been withdrawn or accepted elsewhere: re-read (offline keeps the list).
+                val reload = pendingInvitations.load() as? InvitationsLoad.Loaded
+                _uiState.value =
+                    _uiState.value.copy(
+                        isBusy = false,
+                        acceptingInvitationId = null,
+                        failedInvitationId = invitation.memberId,
+                        pendingInvitations = reload?.invitations ?: _uiState.value.pendingInvitations,
+                    )
+            }
         }
 
         /** Pulls memberships + their businesses from the server into Room (no-op offline). */
@@ -544,7 +650,7 @@ class OnboardingViewModel
                 OnboardingStep.LANGUAGE, OnboardingStep.DONE -> false
                 // Signed in already: nothing before the picker to return to. Leaving it over the
                 // running app (ADR-089) keeps the provider's default; the shell adopts it.
-                OnboardingStep.PICK_BUSINESS -> false
+                OnboardingStep.PICK_BUSINESS, OnboardingStep.INVITES -> false
                 // Create-only: back leaves the page (the route pops it).
                 OnboardingStep.CREATE_BUSINESS -> !createOnly
                 // Entered at sign-in: back leaves the flow (pops to the caller) instead of

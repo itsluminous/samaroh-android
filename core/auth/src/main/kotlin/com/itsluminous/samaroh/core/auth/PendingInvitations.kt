@@ -1,0 +1,136 @@
+package com.itsluminous.samaroh.core.auth
+
+import com.itsluminous.samaroh.core.data.repository.BusinessRepository
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
+import com.itsluminous.samaroh.core.model.BusinessMember
+import com.itsluminous.samaroh.core.model.MemberStatus
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** One pending invitation of the signed-in account to a business it cannot use yet (ADR-117). */
+data class PendingInvitation(
+    /** The invitee's own `business_members` row. */
+    val memberId: String,
+    val businessId: String,
+    /** Null when the business row is not on this device (the invited-select policy not live). */
+    val businessName: String?,
+    /** The name the owner gave the invitee in that business. */
+    val displayName: String,
+)
+
+/** Outcome of [PendingInvitations.load]. */
+sealed interface InvitationsLoad {
+    /** A fresh server read: the account's own pending invitations (possibly none). */
+    data class Loaded(
+        val invitations: List<PendingInvitation>,
+    ) : InvitationsLoad
+
+    /** No server read (offline, signed out, Supabase not configured, or the read failed). */
+    data object Unavailable : InvitationsLoad
+}
+
+/** Outcome of [PendingInvitations.accept]. */
+sealed interface InvitationAccept {
+    /** Activated server-side, and [businessId] is now in the usable set: the caller may select it. */
+    data class Accepted(
+        val businessId: String,
+    ) : InvitationAccept
+
+    /** Not one of the account's own pending invitations any more, offline, or the server refused. */
+    data object Failed : InvitationAccept
+}
+
+/**
+ * Pending invitations for an account that may already have businesses (ADR-117, kupraki
+ * 2026-12-01: "show pending invitations at sign in as well as in switcher"): the switcher
+ * sheet, the first-sign-in picker and the after-sign-in invitations step.
+ *
+ * Invitations need the network: [load] always reads the server ([MembershipRefresher.refresh])
+ * and never offers rows only cached in Room. RLS is NOT a filter here: an owner reads every
+ * pending row of their own business (002 `business_members_select`), and the self-activation
+ * guard exempts owners, so a row is offered only when it names the caller the way migration
+ * 004 activates (`user_id` = caller, or unclaimed and addressed to the caller's email) and
+ * its business is not one the account can already use.
+ */
+@Singleton
+class PendingInvitations
+    @Inject
+    constructor(
+        private val membershipRefresher: MembershipRefresher,
+        private val sessionHolder: SessionHolder,
+        private val businessSelector: ActiveBusinessSelector,
+        private val businessRepository: BusinessRepository,
+    ) {
+        /** Reads the server and returns the account's own pending invitations. */
+        suspend fun load(): InvitationsLoad =
+            when (val result = membershipRefresher.refresh()) {
+                is MembershipRefreshResult.Refreshed -> InvitationsLoad.Loaded(ownPending(result.memberships))
+                else -> InvitationsLoad.Unavailable
+            }
+
+        /**
+         * The account's own pending invitations among [memberships] (rows just read from the
+         * server). Empty when signed out.
+         */
+        suspend fun ownPending(memberships: List<BusinessMember>): List<PendingInvitation> {
+            val session = sessionHolder.session.first() ?: return emptyList()
+            val usable =
+                businessSelector.usableBusinesses
+                    .first()
+                    .map { it.business.id }
+                    .toSet()
+            return memberships
+                .filter { it.isOwnPendingInvitation(session) && it.businessId !in usable }
+                .mapNotNull { member ->
+                    val business = businessRepository.business(member.businessId)
+                    // A removed business is not offered.
+                    if (business?.deletedAt != null) return@mapNotNull null
+                    PendingInvitation(
+                        memberId = member.id,
+                        businessId = member.businessId,
+                        businessName = business?.name?.ifBlank { null },
+                        displayName = member.displayName,
+                    )
+                }.distinctBy { it.businessId }
+        }
+
+        /**
+         * Accepts [memberId]: only when a fresh read still lists it among the account's own
+         * pending invitations, activates it server-side ([MembershipRefresher.activateInvite]),
+         * pulls the business, and waits until it is usable. Nothing is selected here: the
+         * caller selects [InvitationAccept.Accepted.businessId] afterwards.
+         */
+        suspend fun accept(memberId: String): InvitationAccept {
+            val current = load() as? InvitationsLoad.Loaded ?: return InvitationAccept.Failed
+            val invitation = current.invitations.firstOrNull { it.memberId == memberId } ?: return InvitationAccept.Failed
+            if (!membershipRefresher.activateInvite(invitation.memberId)) return InvitationAccept.Failed
+            // The business row (and its permissions) became readable: pull them now.
+            membershipRefresher.refresh()
+            val usable =
+                withTimeoutOrNull(USABLE_TIMEOUT_MS) {
+                    businessSelector.usableBusinesses.first { list -> list.any { it.business.id == invitation.businessId } }
+                }
+            return if (usable != null) InvitationAccept.Accepted(invitation.businessId) else InvitationAccept.Failed
+        }
+
+        private companion object {
+            /** Upper bound for the activated membership to reach the usable set (local Room writes). */
+            const val USABLE_TIMEOUT_MS = 5_000L
+        }
+    }
+
+/**
+ * Whether this row is the caller's own pending invitation: INVITED, not an owner row, live,
+ * and either claimed by the caller or unclaimed and addressed to the caller's non-blank
+ * email (lower-case compare, not trimmed — like migration 004's `auth_email()`).
+ */
+internal fun BusinessMember.isOwnPendingInvitation(session: Session): Boolean =
+    status == MemberStatus.INVITED &&
+        !isOwner &&
+        deletedAt == null &&
+        (
+            userId == session.userId ||
+                (userId == null && session.email.isNotBlank() && invitedEmail.equals(session.email, ignoreCase = true))
+        )

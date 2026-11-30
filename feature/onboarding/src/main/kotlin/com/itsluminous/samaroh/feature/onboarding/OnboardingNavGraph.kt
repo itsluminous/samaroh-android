@@ -29,6 +29,7 @@ import com.itsluminous.samaroh.core.designsystem.component.ExplainableIcon
 import com.itsluminous.samaroh.core.i18n.R
 import com.itsluminous.samaroh.feature.onboarding.ui.CreateBusinessScreen
 import com.itsluminous.samaroh.feature.onboarding.ui.ForkScreen
+import com.itsluminous.samaroh.feature.onboarding.ui.InvitationsStepScreen
 import com.itsluminous.samaroh.feature.onboarding.ui.JoinScreen
 import com.itsluminous.samaroh.feature.onboarding.ui.LanguageScreen
 import com.itsluminous.samaroh.feature.onboarding.ui.LinkGoogleScreen
@@ -145,8 +146,22 @@ internal fun OnboardingRoute(
                 onPick = viewModel::pickBusiness,
                 onCreate = viewModel::createFromPicker,
                 enabled = !state.isBusy,
+                invitations = state.pendingInvitations,
+                onAcceptInvitation = viewModel::acceptPendingInvitation,
+                acceptingInvitationId = state.acceptingInvitationId,
+                failedInvitationId = state.failedInvitationId,
             )
         }
+        OnboardingStep.INVITES ->
+            InvitationsStepScreen(
+                invitations = state.pendingInvitations,
+                onAccept = viewModel::acceptPendingInvitation,
+                onNotNow = viewModel::skipInvitations,
+                onCheckAgain = viewModel::recheckInvitations,
+                acceptingInvitationId = state.acceptingInvitationId,
+                failedInvitationId = state.failedInvitationId,
+                enabled = !state.isBusy,
+            )
         OnboardingStep.SIGN_IN ->
             SignInScreen(
                 state = state,

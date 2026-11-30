@@ -11,6 +11,8 @@ import com.itsluminous.samaroh.core.auth.GoogleIdTokenFetcher
 import com.itsluminous.samaroh.core.auth.GoogleSignInOutcome
 import com.itsluminous.samaroh.core.auth.MembershipRefreshResult
 import com.itsluminous.samaroh.core.auth.MembershipRefresher
+import com.itsluminous.samaroh.core.auth.PendingInvitation
+import com.itsluminous.samaroh.core.auth.PendingInvitations
 import com.itsluminous.samaroh.core.auth.Session
 import com.itsluminous.samaroh.core.auth.SessionActiveBusinessProvider
 import com.itsluminous.samaroh.core.auth.SessionHolder
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -97,6 +100,7 @@ class OnboardingViewModelTest {
             syncAuthGate = fakeAuthGate,
             businessSelector = selector,
             selectionStore = selectionStore,
+            pendingInvitations = PendingInvitations(fakeRefresher, fakeSessionHolder, selector, fakeBusinessRepo),
         )
     }
 
@@ -716,6 +720,225 @@ class OnboardingViewModelTest {
         assertThat(vm.goBack()).isFalse()
     }
 
+    // ---- Pending invitations for an account that already has a business (ADR-117) ----
+
+    /** A pending invitation row: unclaimed, addressed to [email]. */
+    private fun pendingRow(
+        businessId: String,
+        id: String = "inv-$businessId",
+        email: String = session.email,
+        userId: String? = null,
+    ) = BusinessMember(
+        id = id,
+        businessId = businessId,
+        invitedEmail = email,
+        userId = userId,
+        displayName = "Ravi",
+        isOwner = false,
+        status = MemberStatus.INVITED,
+        createdAt = now,
+        updatedAt = now,
+    )
+
+    /**
+     * Owns "Sharma Palace" (biz-0); invited to "Mangalam Garden" (biz-inv); and, as the owner,
+     * reads Sita's pending invitation to its own business (RLS lets an owner see it).
+     */
+    private suspend fun seedOwnerWithInvitation(vararg extraOwned: String) {
+        fakeSessionHolder.flow.value = session
+        seedOwned("Sharma Palace", *extraOwned)
+        fakeBusinessRepo.saveBusiness(business("biz-inv", "Mangalam Garden", ownerUserId = "owner-2"))
+        fakeRefresher.result =
+            MembershipRefreshResult.Refreshed(
+                listOf(
+                    pendingRow("biz-inv"),
+                    pendingRow("biz-0", id = "inv-sita", email = "sita@example.com"),
+                ),
+            )
+        // The server activation makes the membership usable (what the real refresh pulls).
+        fakeRefresher.onActivate = { memberId ->
+            fakeRefresher.selectionAtActivation = selectionStore.id.value
+            if (memberId == "inv-biz-inv") {
+                fakeMemberRepo.saveMember(pendingRow("biz-inv").copy(status = MemberStatus.ACTIVE, userId = session.userId))
+            }
+        }
+    }
+
+    @Test
+    fun `one business and an own invitation show the invitations step with only that invitation`() =
+        runTest {
+            seedOwnerWithInvitation()
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+
+            val state = vm.uiState.value
+            assertThat(state.step).isEqualTo(OnboardingStep.INVITES)
+            assertThat(state.pendingInvitations)
+                .containsExactly(PendingInvitation("inv-biz-inv", "biz-inv", "Mangalam Garden", "Ravi"))
+            assertThat(vm.canGoBack()).isFalse()
+        }
+
+    @Test
+    fun `an owner never sees the pending invitations of their own business`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Sharma Palace")
+            fakeRefresher.result =
+                MembershipRefreshResult.Refreshed(
+                    listOf(
+                        pendingRow("biz-0", id = "inv-sita", email = "sita@example.com"),
+                        // Addressed to my email but claimed by another account: not mine.
+                        pendingRow("biz-x", id = "inv-claimed", userId = "other-uid"),
+                    ),
+                )
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.pendingInvitations).isEmpty()
+        }
+
+    @Test
+    fun `offline sign-in skips the invitations step`() =
+        runTest {
+            seedOwnerWithInvitation()
+            fakeRefresher.result = MembershipRefreshResult.Failed(RuntimeException("offline"))
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo("biz-0")
+        }
+
+    @Test
+    fun `Not now with one business goes into it and accepts nothing`() =
+        runTest {
+            seedOwnerWithInvitation()
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.skipInvitations()
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo("biz-0")
+            assertThat(fakeRefresher.activatedMemberIds).isEmpty()
+        }
+
+    @Test
+    fun `Not now with two businesses and nothing remembered goes to the picker, which lists the invitation`() =
+        runTest {
+            seedOwnerWithInvitation("Zeta Hall")
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.skipInvitations()
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.PICK_BUSINESS)
+            assertThat(
+                vm.uiState.value.pendingInvitations
+                    .map { it.businessId },
+            ).containsExactly("biz-inv")
+        }
+
+    @Test
+    fun `Accept and join activates first, then selects the business and opens it`() =
+        runTest {
+            seedOwnerWithInvitation()
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.acceptPendingInvitation(
+                vm.uiState.value.pendingInvitations
+                    .single(),
+            )
+
+            assertThat(fakeRefresher.activatedMemberIds).containsExactly("inv-biz-inv")
+            // Nothing was selected for the invited business before the activation ran.
+            assertThat(fakeRefresher.selectionAtActivation).isNotEqualTo("biz-inv")
+            assertThat(selectionStore.id.value).isEqualTo("biz-inv")
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo("biz-inv")
+        }
+
+    @Test
+    fun `Accept and join from the picker opens the invited business`() =
+        runTest {
+            seedOwnerWithInvitation("Zeta Hall")
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.skipInvitations()
+            vm.acceptPendingInvitation(
+                vm.uiState.value.pendingInvitations
+                    .single(),
+            )
+
+            assertThat(selectionStore.id.value).isEqualTo("biz-inv")
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+        }
+
+    @Test
+    fun `a refused activation selects nothing and marks the row`() =
+        runTest {
+            seedOwnerWithInvitation()
+            fakeRefresher.activateResult = false
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.acceptPendingInvitation(
+                vm.uiState.value.pendingInvitations
+                    .single(),
+            )
+
+            val state = vm.uiState.value
+            assertThat(state.step).isEqualTo(OnboardingStep.INVITES)
+            assertThat(state.failedInvitationId).isEqualTo("inv-biz-inv")
+            assertThat(state.acceptingInvitationId).isNull()
+            assertThat(state.isBusy).isFalse()
+            assertThat(selectionStore.id.value).isNotEqualTo("biz-inv")
+        }
+
+    @Test
+    fun `an activation whose business never becomes usable selects nothing`() =
+        runTest {
+            seedOwnerWithInvitation()
+            fakeRefresher.onActivate = {} // activated, but the business never reaches the usable set
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.acceptPendingInvitation(
+                vm.uiState.value.pendingInvitations
+                    .single(),
+            )
+            // The accept waits (bounded) for the business to become usable; let that time pass.
+            advanceUntilIdle()
+
+            assertThat(fakeRefresher.activatedMemberIds).containsExactly("inv-biz-inv")
+            assertThat(selectionStore.id.value).isNotEqualTo("biz-inv")
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.INVITES)
+            assertThat(vm.uiState.value.failedInvitationId).isEqualTo("inv-biz-inv")
+        }
+
+    @Test
+    fun `another person's invitation is never activated, even when asked for it`() =
+        runTest {
+            seedOwnerWithInvitation()
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.acceptPendingInvitation(PendingInvitation("inv-sita", "biz-0", "Sharma Palace", "Sita"))
+
+            assertThat(fakeRefresher.activatedMemberIds).isEmpty()
+            assertThat(vm.uiState.value.failedInvitationId).isEqualTo("inv-sita")
+        }
+
+    @Test
+    fun `Check again offline keeps the invitations shown`() =
+        runTest {
+            seedOwnerWithInvitation()
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            fakeRefresher.result = MembershipRefreshResult.Failed(RuntimeException("offline"))
+            vm.recheckInvitations()
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.INVITES)
+            assertThat(vm.uiState.value.pendingInvitations).hasSize(1)
+            assertThat(vm.uiState.value.isBusy).isFalse()
+        }
+
     private fun business(
         id: String,
         name: String,
@@ -787,10 +1010,17 @@ private class FakeMembershipRefresher : MembershipRefresher {
     var activateResult: Boolean = true
     val activatedMemberIds = mutableListOf<String>()
 
+    /** Runs on a successful activation (ADR-117 tests: writes the now-active membership). */
+    var onActivate: suspend (String) -> Unit = {}
+
+    /** The remembered business when the activation ran. */
+    var selectionAtActivation: String? = null
+
     override suspend fun refresh(): MembershipRefreshResult = result
 
     override suspend fun activateInvite(memberId: String): Boolean {
         activatedMemberIds += memberId
+        if (activateResult) onActivate(memberId)
         return activateResult
     }
 }

@@ -1,0 +1,202 @@
+package com.itsluminous.samaroh.core.auth
+
+import com.google.common.truth.Truth.assertThat
+import com.itsluminous.samaroh.core.data.repository.BusinessRepository
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
+import com.itsluminous.samaroh.core.data.session.BusinessChoice
+import com.itsluminous.samaroh.core.model.Business
+import com.itsluminous.samaroh.core.model.BusinessMember
+import com.itsluminous.samaroh.core.model.BusinessSettings
+import com.itsluminous.samaroh.core.model.MemberStatus
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+import java.time.Instant
+
+/**
+ * ADR-117: only the account's OWN pending invitations are offered (an owner reads every
+ * pending row of its own business under RLS), they come from a server read only, and an
+ * accept selects nothing: it activates first and reports the business once it is usable.
+ */
+class PendingInvitationsTest {
+    private val now: Instant = Instant.parse("2026-12-01T09:00:00Z")
+    private val me = Session(userId = "me-uid", email = "ravi@example.com")
+
+    private val session = MutableStateFlow<Session?>(me)
+    private val usable = MutableStateFlow<List<BusinessChoice>>(emptyList())
+    private val businesses = mutableMapOf<String, Business>()
+    private val refresher = ScriptedRefresher()
+
+    private val invitations =
+        PendingInvitations(
+            membershipRefresher = refresher,
+            sessionHolder =
+                object : SessionHolder {
+                    override val session: Flow<Session?> = this@PendingInvitationsTest.session
+
+                    override suspend fun signOut() {
+                        this@PendingInvitationsTest.session.value = null
+                    }
+                },
+            businessSelector =
+                object : ActiveBusinessSelector {
+                    override val usableBusinesses: Flow<List<BusinessChoice>> = usable
+
+                    override suspend fun select(businessId: String): Boolean = error("PendingInvitations must never select")
+                },
+            businessRepository =
+                object : BusinessRepository {
+                    override fun businesses(): Flow<List<Business>> = MutableStateFlow(businesses.values.toList())
+
+                    override suspend fun business(id: String): Business? = businesses[id]
+
+                    override suspend fun saveBusiness(business: Business) {
+                        businesses[business.id] = business
+                    }
+
+                    override fun settings(businessId: String): Flow<BusinessSettings?> = MutableStateFlow(null)
+
+                    override suspend fun saveSettings(settings: BusinessSettings) = Unit
+                },
+        )
+
+    private fun business(
+        id: String,
+        name: String = "Biz $id",
+        deletedAt: Instant? = null,
+    ) = Business(
+        id = id,
+        name = name,
+        ownerName = "Owner",
+        ownerUserId = "owner-$id",
+        createdAt = now,
+        updatedAt = now,
+        deletedAt = deletedAt,
+    )
+
+    private fun row(
+        id: String,
+        businessId: String,
+        email: String = me.email,
+        userId: String? = null,
+        status: MemberStatus = MemberStatus.INVITED,
+        isOwner: Boolean = false,
+        deletedAt: Instant? = null,
+    ) = BusinessMember(
+        id = id,
+        businessId = businessId,
+        invitedEmail = email,
+        userId = userId,
+        displayName = "Ravi",
+        isOwner = isOwner,
+        status = status,
+        createdAt = now,
+        updatedAt = now,
+        deletedAt = deletedAt,
+    )
+
+    @Test
+    fun `only rows that name the caller, like migration 004, are offered`() =
+        runTest {
+            listOf("b1", "b2", "b3", "b4", "b5", "b6", "b7", "b8", "b9").forEach { businesses[it] = business(it) }
+            refresher.result =
+                MembershipRefreshResult.Refreshed(
+                    listOf(
+                        row("by-email", "b1", email = "Ravi@Example.com"),
+                        row("by-id", "b2", email = "old@example.com", userId = me.userId),
+                        // Read only because the caller OWNS b3 (002 RLS): someone else's invitation.
+                        row("someone-else", "b3", email = "sita@example.com"),
+                        row("claimed-by-other", "b4", userId = "other-uid"),
+                        // 004 compares without trimming: a row the server would refuse is never offered.
+                        row("untrimmed", "b5", email = "ravi@example.com "),
+                        row("active", "b6", userId = me.userId, status = MemberStatus.ACTIVE),
+                        row("revoked", "b7", status = MemberStatus.REVOKED),
+                        row("owner-row", "b8", isOwner = true),
+                        row("deleted", "b9", deletedAt = now),
+                    ),
+                )
+
+            val load = invitations.load()
+
+            assertThat(load).isInstanceOf(InvitationsLoad.Loaded::class.java)
+            assertThat((load as InvitationsLoad.Loaded).invitations.map { it.memberId }).containsExactly("by-email", "by-id")
+            assertThat(load.invitations.first()).isEqualTo(PendingInvitation("by-email", "b1", "Biz b1", "Ravi"))
+        }
+
+    @Test
+    fun `a usable business, a removed business and a blank email are never offered`() =
+        runTest {
+            businesses["b1"] = business("b1")
+            businesses["b2"] = business("b2", deletedAt = now)
+            usable.value = listOf(BusinessChoice(business("b1"), isOwner = false))
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(row("m1", "b1"), row("m2", "b2"), row("m3", "b3")))
+
+            assertThat((invitations.load() as InvitationsLoad.Loaded).invitations.map { it.memberId }).containsExactly("m3")
+
+            session.value = me.copy(email = "")
+            assertThat((invitations.load() as InvitationsLoad.Loaded).invitations).isEmpty()
+        }
+
+    @Test
+    fun `offline, signed out or not configured is Unavailable, never cached rows`() =
+        runTest {
+            refresher.result = MembershipRefreshResult.Failed(RuntimeException("offline"))
+            assertThat(invitations.load()).isEqualTo(InvitationsLoad.Unavailable)
+            refresher.result = MembershipRefreshResult.SignedOut
+            assertThat(invitations.load()).isEqualTo(InvitationsLoad.Unavailable)
+            refresher.result = MembershipRefreshResult.NotConfigured
+            assertThat(invitations.load()).isEqualTo(InvitationsLoad.Unavailable)
+        }
+
+    @Test
+    fun `accept activates, then reports the business once it is usable`() =
+        runTest {
+            businesses["b1"] = business("b1")
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(row("m1", "b1")))
+            refresher.onActivate = { usable.value = listOf(BusinessChoice(business("b1"), isOwner = false)) }
+
+            assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Accepted("b1"))
+            assertThat(refresher.activated).containsExactly("m1")
+        }
+
+    @Test
+    fun `accept never activates another person's invitation`() =
+        runTest {
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(row("sita", "b3", email = "sita@example.com")))
+
+            assertThat(invitations.accept("sita")).isEqualTo(InvitationAccept.Failed)
+            assertThat(refresher.activated).isEmpty()
+        }
+
+    @Test
+    fun `accept fails offline, on a refused activation, or when the business never becomes usable`() =
+        runTest {
+            refresher.result = MembershipRefreshResult.Failed(RuntimeException("offline"))
+            assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Failed)
+            assertThat(refresher.activated).isEmpty()
+
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(row("m1", "b1")))
+            refresher.activateResult = false
+            assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Failed)
+
+            refresher.activateResult = true
+            assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Failed)
+            assertThat(refresher.activated).containsExactly("m1", "m1")
+        }
+
+    private class ScriptedRefresher : MembershipRefresher {
+        var result: MembershipRefreshResult = MembershipRefreshResult.Refreshed(emptyList())
+        var activateResult = true
+        var onActivate: () -> Unit = {}
+        val activated = mutableListOf<String>()
+
+        override suspend fun refresh(): MembershipRefreshResult = result
+
+        override suspend fun activateInvite(memberId: String): Boolean {
+            activated += memberId
+            if (activateResult) onActivate()
+            return activateResult
+        }
+    }
+}

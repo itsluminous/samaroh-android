@@ -59,7 +59,11 @@ abstract class TestAuthModule {
 
     @Binds abstract fun bindPermissionGuard(impl: DefaultPermissionGuard): PermissionGuard
 
-    @Binds abstract fun bindMembershipRefresher(impl: SupabaseMembershipRefresher): MembershipRefresher
+    /**
+     * Production [SupabaseMembershipRefresher] (no-op with the null client) unless a test
+     * scripts a server ([TestMembershipRefresher.server]) — pending invitations, ADR-117.
+     */
+    @Binds abstract fun bindMembershipRefresher(impl: TestMembershipRefresher): MembershipRefresher
 
     @Binds abstract fun bindActiveBusinessProvider(impl: SessionActiveBusinessProvider): ActiveBusinessProvider
 

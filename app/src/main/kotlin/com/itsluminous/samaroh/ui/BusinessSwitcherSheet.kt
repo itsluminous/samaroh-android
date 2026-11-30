@@ -13,6 +13,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.itsluminous.samaroh.core.auth.PendingInvitation
 import com.itsluminous.samaroh.core.data.navigation.CurrentScreenTracker
 import com.itsluminous.samaroh.core.data.navigation.HelpScreenIds
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
@@ -21,6 +22,8 @@ import com.itsluminous.samaroh.core.i18n.R
 import com.itsluminous.samaroh.feature.booking.BOOKING_ROUTE
 import com.itsluminous.samaroh.feature.onboarding.ui.BusinessChoiceRow
 import com.itsluminous.samaroh.feature.onboarding.ui.CreateBusinessRow
+import com.itsluminous.samaroh.feature.onboarding.ui.InvitationRow
+import com.itsluminous.samaroh.feature.onboarding.ui.InvitationsHeader
 
 /**
  * The business switcher (ADR-116, design Option B): a modal sheet on
@@ -28,7 +31,8 @@ import com.itsluminous.samaroh.feature.onboarding.ui.CreateBusinessRow
  * Header "Switch business"; the usable businesses in provider order (owned first, then by
  * name), the one open now marked; Create new business pinned in the footer, so it is ALWAYS
  * the last row and always visible, however long the list. A one-business account sees its
- * business plus Create new business.
+ * business plus Create new business. Between them, the account's own pending invitations
+ * under Invitations (ADR-117); Accept & join opens that business.
  */
 @Composable
 internal fun BusinessSwitcherSheet(
@@ -39,7 +43,13 @@ internal fun BusinessSwitcherSheet(
     onDismiss: () -> Unit,
     /** False while a switch is being applied: taps are ignored, so one tap is one switch. */
     enabled: Boolean = true,
+    invitations: List<PendingInvitation> = emptyList(),
+    onAcceptInvitation: (PendingInvitation) -> Unit = {},
+    /** The invitation being accepted: the businesses and Create wait too. */
+    acceptingInvitationId: String? = null,
+    failedInvitationId: String? = null,
 ) {
+    val rowsEnabled = enabled && acceptingInvitationId == null
     // Assistant context (ADR-108): the switch/create tasks live on the guide's app_shell page.
     DisposableEffect(Unit) {
         CurrentScreenTracker.setOverlay(HelpScreenIds.APP_SHELL)
@@ -60,15 +70,27 @@ internal fun BusinessSwitcherSheet(
         },
         footer = {
             HorizontalDivider()
-            CreateBusinessRow(onClick = { if (enabled) onCreate() }, horizontalPadding = 0.dp)
+            CreateBusinessRow(onClick = { if (rowsEnabled) onCreate() }, horizontalPadding = 0.dp)
         },
     ) {
         businesses.forEach { choice ->
             BusinessChoiceRow(
                 choice = choice,
                 current = choice.business.id == currentBusinessId,
-                onClick = { if (enabled) onSelect(choice.business.id) },
+                onClick = { if (rowsEnabled) onSelect(choice.business.id) },
             )
+        }
+        if (invitations.isNotEmpty()) {
+            InvitationsHeader()
+            invitations.forEach { invitation ->
+                InvitationRow(
+                    invitation = invitation,
+                    onAccept = { if (rowsEnabled) onAcceptInvitation(invitation) },
+                    accepting = invitation.memberId == acceptingInvitationId,
+                    failed = invitation.memberId == failedInvitationId,
+                    enabled = rowsEnabled,
+                )
+            }
         }
     }
 }

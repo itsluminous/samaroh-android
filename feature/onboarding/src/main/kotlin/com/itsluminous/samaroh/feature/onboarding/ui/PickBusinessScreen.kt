@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.itsluminous.samaroh.core.auth.PendingInvitation
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
 import com.itsluminous.samaroh.core.i18n.R
 
@@ -19,8 +20,9 @@ import com.itsluminous.samaroh.core.i18n.R
  * First-sign-in business picker (ADR-116, design Option B): shown once after a fresh
  * sign-in when the account can use two or more businesses and nothing usable is
  * remembered on this device. Same rows as the switcher sheet, full screen, no current
- * marker (nothing is open yet), and Create new business LAST. [enabled] is false while a
- * pick is being applied, so a double tap cannot select twice.
+ * marker (nothing is open yet), the account's own pending invitations under Invitations
+ * (ADR-117), and Create new business LAST. [enabled] is false while a pick or an accept is
+ * being applied, so a double tap cannot select twice.
  */
 @Composable
 fun PickBusinessScreen(
@@ -29,6 +31,10 @@ fun PickBusinessScreen(
     onCreate: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    invitations: List<PendingInvitation> = emptyList(),
+    onAcceptInvitation: (PendingInvitation) -> Unit = {},
+    acceptingInvitationId: String? = null,
+    failedInvitationId: String? = null,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Text(
@@ -51,6 +57,18 @@ fun PickBusinessScreen(
                     current = false,
                     onClick = { if (enabled) onPick(choice.business.id) },
                 )
+            }
+            if (invitations.isNotEmpty()) {
+                item(key = "invitations_header") { InvitationsHeader() }
+                items(invitations, key = { "invitation-${it.memberId}" }) { invitation ->
+                    InvitationRow(
+                        invitation = invitation,
+                        onAccept = { onAcceptInvitation(invitation) },
+                        accepting = invitation.memberId == acceptingInvitationId,
+                        failed = invitation.memberId == failedInvitationId,
+                        enabled = enabled && acceptingInvitationId == null,
+                    )
+                }
             }
             item(key = "create") {
                 HorizontalDivider(modifier = Modifier.padding(top = 6.dp))

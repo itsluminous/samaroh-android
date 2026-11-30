@@ -15,19 +15,26 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.itsluminous.samaroh.core.auth.PendingInvitation
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
 import com.itsluminous.samaroh.core.i18n.R
 import java.text.BreakIterator
@@ -131,6 +138,93 @@ fun CreateBusinessRow(
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+/** Test tag of the Invitations section header ([InvitationsHeader]). */
+const val INVITATIONS_HEADER_TEST_TAG = "invitations_header"
+
+/** Test tag of every pending-invitation row ([InvitationRow]). */
+const val INVITATION_ROW_TEST_TAG = "invitation_row"
+
+/**
+ * Header of the pending invitations (ADR-117): placed AFTER the businesses and BEFORE
+ * Create new business, which stays last. Shown only when there are invitations.
+ */
+@Composable
+fun InvitationsHeader(
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 24.dp,
+) {
+    Text(
+        text = stringResource(R.string.business_invites_title),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(INVITATIONS_HEADER_TEST_TAG)
+                .padding(start = horizontalPadding, end = horizontalPadding, top = 12.dp, bottom = 4.dp)
+                .semantics { heading() },
+    )
+}
+
+/**
+ * One pending invitation (ADR-117; visual reference: design Option C's invitation row,
+ * inside the Option B sheet): a mail icon, the business name and "Invited as …" on two
+ * lines, and Accept & join. Without a business name, "Invited as …" alone (never the
+ * invitee's own name twice). [failed]: the last accept of this row failed (shown in place
+ * of the second line); [accepting]: its accept is running (the button reads Loading…).
+ */
+@Composable
+fun InvitationRow(
+    invitation: PendingInvitation,
+    onAccept: () -> Unit,
+    modifier: Modifier = Modifier,
+    accepting: Boolean = false,
+    failed: Boolean = false,
+    enabled: Boolean = true,
+    horizontalPadding: Dp = 24.dp,
+) {
+    val colors = MaterialTheme.colorScheme
+    val invitedAs = stringResource(R.string.onboarding_join_invited_as, invitation.displayName)
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(INVITATION_ROW_TEST_TAG)
+                .defaultMinSize(minHeight = 64.dp)
+                .padding(start = horizontalPadding, end = (horizontalPadding - 12.dp).coerceAtLeast(0.dp), top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+            // Decorative: the row's text names the invitation.
+            Icon(imageVector = Icons.Outlined.MailOutline, contentDescription = null, tint = colors.onSurfaceVariant)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = invitation.businessName ?: invitedAs,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onSurface,
+            )
+            when {
+                failed ->
+                    Text(
+                        text = stringResource(R.string.onboarding_join_accept_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                invitation.businessName != null ->
+                    Text(text = invitedAs, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
+        }
+        TextButton(onClick = onAccept, enabled = enabled && !accepting) {
+            Text(
+                text = stringResource(if (accepting) R.string.common_state_loading else R.string.onboarding_join_accept),
+            )
+        }
     }
 }
 

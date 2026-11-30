@@ -5504,3 +5504,59 @@ Known limits: the hermetic suite pins Supabase unconfigured, so a real sign-in r
 picker is not e2e-covered (the step decision is unit-tested; the screen is device-tested).
 After a reset onto a tab that is not the graph's start destination, a later tab switch
 pushes over it instead of popping (same as after onboarding completion today).
+
+## ADR-117 — Pending invitations in the switcher, the picker and after sign-in (2026-12-01)
+
+**Status:** accepted (kupraki, 2026-12-01: "Add invitations to the switcher — show pending
+invitations at sign in as well as in switcher"; web parity with samaroh-web `a4a261b`).
+Extends ADR-116 (Option B sheet; design Option C's invitation row is only the visual
+reference for the rows) and ADR-037 (self-activation, shared migration 004). Supersedes
+"invitations only in onboarding (0 businesses)". No `core:model`/`core:database`/
+repository-interface change, no Room schema bump, no new production DI binding
+(`PendingInvitations` is a constructor-injected class); `TestAuthModule` now binds
+`MembershipRefresher` to the test-only `TestMembershipRefresher` (production refresher
+unless a test scripts a server). No new string key: reuses `business.invites.*` (shared
+`ce56243`) and `onboarding.join.*`. Guide: the two invitation steps in
+`app_shell.switch_business` and `sign_in.choose_business` now apply to Android too.
+
+**Decision.**
+1. **Own invitations only** (`core:auth` `PendingInvitations`). RLS is not a filter: an
+   owner reads every pending row of its own business (002 `business_members_select`) and the
+   self-activation guard exempts owners, so a row is offered only when it is INVITED, not an
+   owner row, live, and either claimed by the caller (`user_id`) or unclaimed and addressed
+   to the caller's non-blank email (case-insensitive, not trimmed, as 004), and its business
+   is not already usable and not removed.
+2. **Network only.** `load()` always reads the server (`MembershipRefresher.refresh`); a
+   failed read is `Unavailable` and shows no Invitations section (web's failed-read state),
+   never rows cached in Room.
+3. **Accept, then select.** `accept()` re-reads and accepts only an id still among the
+   caller's own invitations, activates it (`activateInvite`), pulls the business, and waits
+   (5 s) until it is in the usable set; it selects nothing. The switcher then switches
+   through `MainViewModel.switchBusiness` (ADR-116: `select()` refuses a non-usable
+   business); onboarding calls `select()` and finishes only when it returns true. A failure
+   marks the row with `onboarding.join.accept_failed` and re-reads (offline keeps the row).
+   While an accept runs, the businesses, the other rows and Create are disabled.
+4. **Switcher.** After the businesses: header `business.invites.title`, one row per
+   invitation (mail icon, business name, `onboarding.join.invited_as`, Accept & join;
+   without a business name, "Invited as …" once). Create new business stays pinned last.
+   Read each time the sheet opens.
+5. **After sign-in.** An account with 1+ usable businesses and own pending invitations
+   (from the sign-in refresh) gets the `INVITES` step first: `onboarding.join.title`,
+   `business.invites.sign_in_subtitle`, cards with Accept & join, then Not now (continues
+   as without invitations: picker for 2+ with nothing usable remembered, else the app) and
+   Check again. Back does nothing there (signed in). The picker lists the invitations after
+   the businesses, Create last. Email and Google sign-in both pass through it. 0 usable
+   keeps the existing join step.
+
+**Tests.** Feature, not a defect: no red-first test. Unit: `PendingInvitationsTest` (own
+rows only incl. an owner's view of others', untrimmed email, claimed by another; usable,
+removed, blank email; offline/signed-out/unconfigured unavailable; accept activates then
+reports; another person's id never activated; failures), `OnboardingViewModelTest`
+(step shown with only own invitation; owner sees none; offline skips; Not now with 1 and 2;
+accept selects after activation, from the step and the picker; refused; never usable;
+another person's id; Check again offline), `BusinessInvitationsViewModelTest`,
+`BusinessSwitcherSheetTest`, `PickBusinessScreenTest`, `InvitationsStepScreenTest`. e2e:
+`SwitcherInvitations*Test` (en/hi/hi-Latn: only own row, Create last, accept lands in it),
+`SwitcherInvitationsOffline*Test` (en/hi), `InvitationScreens*DeviceTest` (en/hi/hi-Latn).
+Known limit (as ADR-116): no hermetic real sign-in, so the step decision is unit-tested and
+its screen device-tested.
