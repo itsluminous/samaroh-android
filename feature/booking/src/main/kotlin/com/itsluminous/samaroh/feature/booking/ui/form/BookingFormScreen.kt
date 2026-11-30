@@ -507,6 +507,12 @@ fun BookingFormScreen(
                 onDismiss = viewModel::dismissBlocker,
             )
 
+        FormBlocker.BusinessUnavailable ->
+            SimpleBlockerDialog(
+                message = stringResource(R.string.business_booking_edit_refused),
+                onDismiss = viewModel::dismissBlocker,
+            )
+
         is FormBlocker.Conflict ->
             // ★ Non-blocking conflict popup: warn, never block (§4.1).
             AlertDialog(

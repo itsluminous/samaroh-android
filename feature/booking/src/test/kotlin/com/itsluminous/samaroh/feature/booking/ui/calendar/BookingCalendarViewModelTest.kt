@@ -3,6 +3,7 @@ package com.itsluminous.samaroh.feature.booking.ui.calendar
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
 import com.itsluminous.samaroh.core.data.navigation.BookingExpenseDraftHolder
+import com.itsluminous.samaroh.core.data.session.BusinessChoice
 import com.itsluminous.samaroh.core.model.Booking
 import com.itsluminous.samaroh.core.model.BookingPermissions
 import com.itsluminous.samaroh.core.model.BookingStatus
@@ -17,6 +18,7 @@ import com.itsluminous.samaroh.core.model.ReminderStatus
 import com.itsluminous.samaroh.core.testing.Fixtures
 import com.itsluminous.samaroh.core.testing.MainDispatcherRule
 import com.itsluminous.samaroh.feature.booking.FakeActiveBusinessProvider
+import com.itsluminous.samaroh.feature.booking.FakeActiveBusinessSelector
 import com.itsluminous.samaroh.feature.booking.FakeActorProvider
 import com.itsluminous.samaroh.feature.booking.FakeBookingCalendarPrefs
 import com.itsluminous.samaroh.feature.booking.FakeBookingColorCatalog
@@ -53,6 +55,7 @@ class BookingCalendarViewModelTest {
 
     private val repository = FakeBookingRepository()
     private val activeBusiness = FakeActiveBusinessProvider(Fixtures.business())
+    private val businessSelector = FakeActiveBusinessSelector(listOf(Fixtures.business()))
     private val memberRepository = FakeMemberRepository()
     private val eventTypeRepository = FakeEventTypeRepository(seededPresetFixtures())
     private val invoiceGenerator = FakeInvoiceGenerator()
@@ -65,6 +68,7 @@ class BookingCalendarViewModelTest {
         BookingCalendarViewModel(
             bookingRepository = repository,
             activeBusinessProvider = activeBusiness,
+            businessSelector = businessSelector,
             memberRepository = memberRepository,
             actorProvider = actorProvider,
             invoiceGenerator = invoiceGenerator,
@@ -1237,6 +1241,35 @@ class BookingCalendarViewModelTest {
             }
             assertThat(vm.detail.value).isNull()
             assertThat(vm.agendaScrollTarget.value).isEqualTo(LocalDate.of(2026, 12, 5))
+            assertThat(deepLinks.pending.value).isNull()
+        }
+
+    @Test
+    fun `reminder for another USABLE business is left pending for the switch, then opens after it`() =
+        runTest {
+            val other = Fixtures.business(id = "biz-2", name = "Second Hall")
+            businessSelector.usable.value = listOf(Fixtures.business(), other).map { BusinessChoice(it, isOwner = true) }
+            val foreign = Fixtures.booking(id = "b-x", businessId = "biz-2", startDate = LocalDate.of(2026, 12, 5))
+            repository.bookings.value = listOf(foreign)
+
+            val before = viewModel()
+            before.uiState.test {
+                awaitItemMatching { it.loaded }
+                deepLinks.set(BookingDeepLink("b-x", "biz-2"))
+                expectNoEvents()
+                cancelAndIgnoreRemainingEvents()
+            }
+            // Not consumed: the shell switches business (ADR-116) and the new screen applies it.
+            assertThat(deepLinks.pending.value).isEqualTo(BookingDeepLink("b-x", "biz-2"))
+            assertThat(before.detail.value).isNull()
+
+            // After the switch the reset shell builds a fresh calendar for the new business.
+            activeBusiness.active.value = other
+            val after = viewModel()
+            after.detail.test {
+                assertThat(awaitItemMatching { it != null }?.booking?.id).isEqualTo("b-x")
+                cancelAndIgnoreRemainingEvents()
+            }
             assertThat(deepLinks.pending.value).isNull()
         }
 

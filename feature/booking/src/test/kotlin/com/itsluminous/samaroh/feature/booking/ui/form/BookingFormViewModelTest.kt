@@ -726,6 +726,8 @@ class BookingFormViewModelTest {
                 vm.setCustomerName("New Name")
                 vm.save()
                 assertThat(repository.bookings.value.single()).isEqualTo(foreign)
+                // ADR-116: the refusal is explained, not silent.
+                assertThat(awaitItemMatching { it.blocker != null }.blocker).isEqualTo(FormBlocker.BusinessUnavailable)
                 cancelAndIgnoreRemainingEvents()
             }
         }

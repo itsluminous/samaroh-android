@@ -16,7 +16,7 @@ Sign-In, Drive backups and Calendar sync.
 
 | Module | Contents | Status |
 |---|---|---|
-| `app` | MainActivity, nav host, bottom bar (modules only) + business-name app bar (tappable sync cloud icon, Menu kebab — ADR-087), DI wiring, locale config, offline banner, e2e suite (`src/androidTest`, en+hi, hi-Latn for language-facing flows) | done |
+| `app` | MainActivity, nav host, bottom bar (modules only) + business-name app bar (the name opens the business switcher sheet — ADR-116; tappable sync cloud icon, Menu kebab — ADR-087), DI wiring, locale config, offline banner, e2e suite (`src/androidTest`, en+hi, hi-Latn for language-facing flows) | done |
 | `shared/` | git submodule → `samaroh-shared` (string catalogs, codegen, schema, brand) | external |
 | `core:designsystem` | theme (dynamic color + #6750A4 fallback), typography ≥16sp body, `SamarohCard`, `AmountText`, `EmptyState`, `OfflineBanner`, `PermissionGate`, `ExplainableIcon`, `TypeAheadField`, `ChipRow` (scrollable single-line filter pills), `FitButtonRow` (side-by-side buttons whose labels shrink together to one line, ADR-114), `SamarohFab`, `WideDialog` (full-width list dialogs, ADR-090), `ScrollableSheetScaffold` (the ONLY way to render a modal bottom sheet — scrolling body + pinned header/footer, ADR-107), `CalendarDayCrossfade`, `cropper/` (interactive square photo crop, ADR-025), motion spec | done |
 | `core:i18n` | `generateStrings` codegen task, `LocaleManager` (3 locales, exact tag match), `FormatLocale` (Hinglish → en-IN formatting, ADR-110), `AmountFormatter`, catalog parity + usage-audit + resource-resolution tests | done |
@@ -34,7 +34,7 @@ Sign-In, Drive backups and Calendar sync.
 | `feature:expenses` | party ledger, business/personal party flag (ADR-027), party edit/cascade delete (ADR-028), attachments, `ExpensesSession` perm gate, **expense against an event** (ADR-101/ADR-106: `expenses.booking_id` + `parties.booking_id` ← shared migrations 012/014 / Room v15, the English **event party** `EventPartyName`, `entry_for_booking` route, ledger **Show event** → booking card) | done |
 | `feature:inventory` | stock + masterlist, FIFO (ADR-012), item detail w/ txn history, `ui/MasterItemDialogs.kt` (shared add/edit/delete dialogs), `InventorySession` perm gate | done |
 | `feature:menu` | settings (language/theme/reminders/icon-crossfade slider/form fields), sync-status screen (`SyncEntryDisplay`), members, business profile, about (version, source link, UPI donate), **Help** (`ui/help/`: the guide in the app language, search, Show me — ADR-108; the only Help entry, opening at the screen the kebab was tapped on — ADR-115) | done |
-| `feature:onboarding` | sign-in/sign-up, create/join business, Google link, offline continue | done |
+| `feature:onboarding` | sign-in/sign-up, first-sign-in business picker, create/join business (also the switcher's Create new business page, ADR-116), Google link, offline continue; the business rows shared with the app's switcher sheet | done |
 | `feature:reports` | ten reports, Compose charts, totals rows, personal-expenses report, CSV/PDF export | done |
 
 Feature modules depend ONLY on `core:*`, never on each other. `app` wires the graphs.

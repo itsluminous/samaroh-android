@@ -66,6 +66,8 @@ internal fun CreateBusinessScreen(
     onLogoCropped: (android.graphics.Bitmap) -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
+    /** False on the switcher's create page (ADR-116): its top bar already names the page. */
+    showTitle: Boolean = true,
 ) {
     val form = state.form
     val context = LocalContext.current
@@ -101,11 +103,13 @@ internal fun CreateBusinessScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(24.dp),
         ) {
-            Text(
-                text = stringResource(R.string.onboarding_create_title),
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(bottom = 24.dp),
-            )
+            if (showTitle) {
+                Text(
+                    text = stringResource(R.string.onboarding_create_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.padding(bottom = 24.dp),
+                )
+            }
 
             OutlinedTextField(
                 value = form.name,

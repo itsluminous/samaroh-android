@@ -60,6 +60,12 @@ sealed interface FormBlocker {
 
     /** Manually entered invoice number already used by another booking (ADR-020). */
     data object DuplicateInvoiceNumber : FormBlocker
+
+    /**
+     * The edited booking's own business is not usable on this device (ADR-113/116), or the
+     * booking is gone: the save is refused so the edit never lands in another business.
+     */
+    data object BusinessUnavailable : FormBlocker
 }
 
 /**
@@ -233,6 +239,9 @@ class BookingFormViewModel
          */
         private var formBusiness: Business? = null
 
+        /** True once init bound [formBusiness] (or found nothing to bind) — a Save before it is ignored. */
+        private var bindingResolved = false
+
         init {
             // Optional-field visibility (ADR-020): live so a Settings change mid-session applies.
             viewModelScope.launch {
@@ -253,6 +262,7 @@ class BookingFormViewModel
                         activeBusinessProvider.activeBusiness.first()
                     }
                 formBusiness = business
+                bindingResolved = true
                 actor = business?.let { actorProvider.actorFor(it) }
                 // Live presets (ADR-032): the FIRST emission also initializes the
                 // selection; later emissions (a preset added/renamed mid-session) only
@@ -409,7 +419,12 @@ class BookingFormViewModel
             // An edit route writes only to the edited booking's own USABLE business, bound by
             // init (ADR-113): before init finishes, or when that business is not usable, the
             // save is refused rather than falling back to the active business.
-            if (editBookingId != null && (editing == null || formBusiness == null)) return
+            if (editBookingId != null && (editing == null || formBusiness == null)) {
+                // Still loading or the booking is gone: ignore the tap. Loaded but its business
+                // is not usable: say so.
+                if (bindingResolved && editing != null) _state.update { it.copy(blocker = FormBlocker.BusinessUnavailable) }
+                return
+            }
             val business = formBusiness ?: activeBusinessProvider.activeBusiness.first()?.also { formBusiness = it } ?: return
             val currentActor = actor ?: actorProvider.actorFor(business).also { actor = it }
 

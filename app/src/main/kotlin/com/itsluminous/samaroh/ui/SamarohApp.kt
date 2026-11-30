@@ -6,7 +6,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -14,9 +16,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -30,6 +34,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,14 +46,19 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
@@ -89,6 +100,8 @@ import com.itsluminous.samaroh.feature.menu.SYNC_STATUS_ROUTE
 import com.itsluminous.samaroh.feature.menu.menuGraph
 import com.itsluminous.samaroh.feature.menu.syncStatusGraph
 import com.itsluminous.samaroh.feature.notes.notesGraph
+import com.itsluminous.samaroh.feature.onboarding.CREATE_BUSINESS_NAV_TARGET
+import com.itsluminous.samaroh.feature.onboarding.CREATE_BUSINESS_ROUTE
 import com.itsluminous.samaroh.feature.onboarding.ONBOARDING_ROUTE
 import com.itsluminous.samaroh.feature.onboarding.ONBOARDING_SIGN_IN_ROUTE
 import com.itsluminous.samaroh.feature.onboarding.onboardingGraph
@@ -97,6 +110,7 @@ import com.itsluminous.samaroh.feature.reports.reportsRoute
 import com.itsluminous.samaroh.share.ShareBlocked
 import com.itsluminous.samaroh.share.ShareChooserDialog
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.launch
 
 /**
  * App shell (Wave-1 integration): first launch routes to onboarding (§4.0) until the
@@ -159,8 +173,10 @@ fun SamarohApp(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+    // Full-screen flows without the shell chrome: onboarding, and the switcher's Create new
+    // business page (ADR-116), which brings its own top bar.
     val inOnboarding =
-        currentDestination?.hierarchy?.any { it.route == ONBOARDING_ROUTE }
+        currentDestination?.hierarchy?.any { it.route == ONBOARDING_ROUTE || it.route == CREATE_BUSINESS_ROUTE }
             ?: (startDestination == ONBOARDING_ROUTE)
 
     // Tab-level §3 gate, reactive leg: when a sync recompute revokes the module the user
@@ -210,6 +226,11 @@ fun SamarohApp(
         if (navController.currentDestination?.hierarchy?.any { it.route == MENU_TAB_ROUTE } == true) {
             navController.popBackStack(MENU_TAB_ROUTE, inclusive = true)
         }
+        // The Create new business page is pushed over a tab like the Menu (ADR-116): pop it
+        // unsaved too, or the tab's saved state would re-push it at once.
+        if (navController.currentDestination?.route == CREATE_BUSINESS_ROUTE) {
+            navController.popBackStack(CREATE_BUSINESS_ROUTE, inclusive = true)
+        }
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
@@ -217,16 +238,112 @@ fun SamarohApp(
         }
     }
 
-    // Reminder deep link (§4.1, ADR-098): switch to the Booking tab; the calendar
-    // ViewModel lands on the date and opens the card from the holder. A member who lost
-    // `booking.view` has no Booking tab at all — the link is dropped on the spot (§3 gate).
-    // Only navigate when NOT already on the Booking tab: a singleTop re-navigation to the
-    // current destination re-creates its back-stack entry for nothing.
+    // ---- Business switcher (ADR-116) ----
+    val activeBusinessId by viewModel.activeBusinessId.collectAsStateWithLifecycle()
+    val businessChoices by viewModel.businessChoices.collectAsStateWithLifecycle()
+    val switchInFlight by viewModel.switchInFlight.collectAsStateWithLifecycle()
+    var switcherOpen by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val shellScope = rememberCoroutineScope()
     val bookingDeepLinks = remember(activityContext) { ShellEntryPoints.of(activityContext).bookingDeepLinks() }
+
+    /**
+     * After a switch (ADR-116): every screen may hold ids of the previous business (party
+     * ledger, item detail, an open form), so the WHOLE back stack goes, nothing saved, and
+     * every tab's saved state is dropped; the shell lands on [route] of the new business.
+     */
+    fun resetTabsTo(route: String) {
+        navController.navigate(route) {
+            popUpTo(0) { inclusive = true }
+            launchSingleTop = true
+        }
+        // Then drop EVERY tab's saved stack, the landing tab's included: a tab can be on the
+        // back stack and still hold a saved stack from an earlier tab switch (the tab gate
+        // pushes the new first tab fresh while the old one stays saved), and a later
+        // `restoreState` would bring the old business's screens back. For the landing tab,
+        // clearBackStack restores that saved copy on top and pops it again; the fresh entry stays.
+        NavPermissions.moduleRoutes.forEach { tab -> runCatching { navController.clearBackStack(tab) } }
+    }
+
+    // The business the shell's screens belong to (see the adopt effect below).
+    val shownBusinessId = rememberSaveable { mutableStateOf<String?>(null) }
+
+    // The switch outcome is STATE consumed with the lifecycle (not a channel): only a started
+    // shell applies it, so a stopped activity instance can never swallow it.
+    val pendingSwitch by viewModel.pendingSwitch.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingSwitch) {
+        val event = pendingSwitch ?: return@LaunchedEffect
+        switcherOpen = false
+        when (event) {
+            is BusinessSwitchEvent.Switched -> {
+                // The newest pending reminder wins: one for this business replaces the one that
+                // started the switch; one for ANOTHER business is routed after this switch.
+                val pendingLink = bookingDeepLinks.pending.value
+                val link = if (pendingLink == null) event.reminder else pendingLink.takeIf { it.businessId == event.businessId }
+                val opensReminder = link != null && BOOKING_ROUTE in event.tabs
+                // A reminder for a business whose member cannot view Booking shows nothing (§3).
+                if (link != null && !opensReminder) bookingDeepLinks.consume(link)
+                resetTabsTo(BusinessSwitching.landingRoute(event.tabs, opensReminder))
+                // Re-park the link for the NEW calendar when the old one consumed it mid-switch;
+                // never over a newer link that arrived meanwhile.
+                if (link != null && opensReminder && bookingDeepLinks.pending.value == null) bookingDeepLinks.set(link)
+                shownBusinessId.value = event.businessId
+                if (event.announce) {
+                    val message = activityContext.getString(R.string.business_switcher_switched, event.businessName)
+                    shellScope.launch { snackbarHostState.showSnackbar(message) }
+                }
+            }
+            is BusinessSwitchEvent.Refused -> {
+                // A reminder falls back to the plain calendar; a business the user picked or
+                // just created that cannot open says so, and its create page closes.
+                // Only the link this switch carried; any other pending link is routed afresh.
+                event.reminder?.let(bookingDeepLinks::consume)
+                if (navController.currentDestination?.route == CREATE_BUSINESS_ROUTE) navController.popBackStack()
+                if (event.reminder == null) {
+                    val message = activityContext.getString(R.string.business_switcher_unavailable)
+                    shellScope.launch { snackbarHostState.showSnackbar(message) }
+                }
+            }
+        }
+        viewModel.switchApplied(event)
+    }
+
+    // The active business changed WITHOUT a reset onto it (ADR-116): a sync revoked access, a
+    // sign-in over the running app picked another one or was left at the picker, a refused
+    // switch whose provider moved elsewhere, process death between select and reset. Screens
+    // of the previous business must not stay: adopt it with the same reset. [shownBusinessId]
+    // is the business the screens belong to: set at the first one, after each reset, and
+    // cleared when none is active (sign-out); kept across recreation. Judged only when no
+    // switch is in flight and the shell is out of onboarding.
+    LaunchedEffect(activeBusinessId, switchInFlight, inOnboarding, pendingSwitch) {
+        val now = activeBusinessId
+        if (now == null) {
+            if (!switchInFlight) shownBusinessId.value = null
+            return@LaunchedEffect
+        }
+        if (switchInFlight || pendingSwitch != null || inOnboarding) return@LaunchedEffect
+        when (shownBusinessId.value) {
+            null -> shownBusinessId.value = now
+            now -> Unit
+            else -> viewModel.adoptActiveBusiness(now)
+        }
+    }
+
+    // A reminder for ANOTHER usable business selects that business first (ADR-116): the
+    // switch resets the tabs onto Booking, whose new calendar opens the still-pending card.
     val pendingBookingLink by bookingDeepLinks.pending.collectAsStateWithLifecycle()
-    LaunchedEffect(pendingBookingLink, onboarded, visibleTabs) {
+    val businessRouting by viewModel.businessRouting.collectAsStateWithLifecycle()
+    // Held on the Create new business page: a reset would drop the business being created.
+    val onCreatePage = currentDestination?.route == CREATE_BUSINESS_ROUTE
+    LaunchedEffect(pendingBookingLink, onboarded, visibleTabs, businessRouting, switchInFlight, onCreatePage) {
         val link = pendingBookingLink ?: return@LaunchedEffect
-        if (!onboarded) return@LaunchedEffect
+        // Cold start: wait for the real active business and usable set, never placeholders.
+        val routing = businessRouting ?: return@LaunchedEffect
+        if (!onboarded || switchInFlight || onCreatePage) return@LaunchedEffect
+        if (BusinessSwitching.reminderNeedsSwitch(link.businessId, routing.activeBusinessId, routing.usableBusinessIds)) {
+            link.businessId?.let { viewModel.switchBusiness(it, reminder = link) }
+            return@LaunchedEffect
+        }
         val onBooking = navController.currentDestination?.hierarchy?.any { it.route == BOOKING_ROUTE } == true
         if (BOOKING_ROUTE !in visibleTabs) {
             bookingDeepLinks.consume(link)
@@ -419,13 +536,38 @@ fun SamarohApp(
         )
     }
 
+    if (switcherOpen && !inOnboarding) {
+        BusinessSwitcherSheet(
+            businesses = businessChoices,
+            currentBusinessId = activeBusinessId,
+            enabled = !switchInFlight,
+            onSelect = { id ->
+                if (id == activeBusinessId) switcherOpen = false else viewModel.switchBusiness(id)
+            },
+            onCreate = {
+                switcherOpen = false
+                navController.navigate(CREATE_BUSINESS_NAV_TARGET) { launchSingleTop = true }
+            },
+            onDismiss = { switcherOpen = false },
+        )
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (!inOnboarding) {
                 // §4.5 app bar: the active business name (fallback: app name pre-onboarding).
+                // Tapping the name opens the business switcher (ADR-116).
                 val businessName by viewModel.activeBusinessName.collectAsStateWithLifecycle()
                 TopAppBar(
-                    title = { AppBarTitle(businessName ?: stringResource(R.string.common_app_name)) },
+                    title = {
+                        val name = businessName
+                        if (name == null) {
+                            AppBarTitle(stringResource(R.string.common_app_name))
+                        } else {
+                            BusinessSwitcherTitle(name = name, onClick = { switcherOpen = true })
+                        }
+                    },
                     actions = {
                         SyncCloudIcon(
                             indicator = syncIndicator,
@@ -578,6 +720,9 @@ fun SamarohApp(
                         syncStatusGraph(onBack = { navController.popBackStack() }, onSignIn = ::openSignIn)
                     }
                     onboardingGraph(
+                        // Create new business from the switcher (ADR-116): select it, land in it.
+                        onBusinessCreated = { businessId -> viewModel.switchBusiness(businessId) },
+                        onCreateBusinessBack = { navController.popBackStack() },
                         onOnboardingComplete = {
                             viewModel.completeOnboarding()
                             // First visible tab (§3): Booking unless the member lacks booking.view;
@@ -758,6 +903,32 @@ private fun AppBarTitle(text: String) {
         overflow = TextOverflow.Ellipsis,
         autoSize = autoSize,
     )
+}
+
+/**
+ * The tappable business name (ADR-116): [AppBarTitle] plus a ▾ so it reads as tappable; the
+ * whole name opens the business switcher. Its accessibility name is
+ * `business.switcher.open` ("{business}, switch business"), the visible name first.
+ */
+@Composable
+private fun BusinessSwitcherTitle(
+    name: String,
+    onClick: () -> Unit,
+) {
+    val label = stringResource(R.string.business_switcher_open, name)
+    Row(
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .semantics(mergeDescendants = true) { contentDescription = label }
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(modifier = Modifier.weight(1f, fill = false)) { AppBarTitle(name) }
+        // Decorative affordance: the control is the whole (labelled) name, not this icon.
+        Icon(imageVector = Icons.Filled.ArrowDropDown, contentDescription = null)
+    }
 }
 
 /**

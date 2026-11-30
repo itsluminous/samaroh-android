@@ -11,6 +11,7 @@ import com.itsluminous.samaroh.core.data.repository.EventTypeRepository
 import com.itsluminous.samaroh.core.data.repository.ExpensesRepository
 import com.itsluminous.samaroh.core.data.repository.MemberRepository
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
 import com.itsluminous.samaroh.core.model.Booking
 import com.itsluminous.samaroh.core.model.BookingPayment
 import com.itsluminous.samaroh.core.model.BookingStatus
@@ -178,6 +179,8 @@ class BookingCalendarViewModel
         private val bookingRepository: BookingRepository,
         /** The one active-business source every tab shares (ADR-113). */
         activeBusinessProvider: ActiveBusinessProvider,
+        /** Usable set (ADR-113): a reminder for another usable business waits for the switch (ADR-116). */
+        private val businessSelector: ActiveBusinessSelector,
         private val memberRepository: MemberRepository,
         private val actorProvider: BookingActorProvider,
         private val invoiceGenerator: InvoiceGenerator,
@@ -531,8 +534,16 @@ class BookingCalendarViewModel
                     activeBusinessId = business?.id,
                     booking = bookingRepository.booking(link.bookingId),
                     canView = actor?.canReceiveUpcomingReminders == true,
+                    usableBusinessIds =
+                        businessSelector.usableBusinesses
+                            .first()
+                            .map { it.business.id }
+                            .toSet(),
                 )
             when (landing) {
+                // The shell switches to that business and resets this screen; the Booking
+                // screen of the new business applies the still-pending link (ADR-116).
+                is BookingDeepLinkResolver.Landing.OtherBusiness -> return
                 BookingDeepLinkResolver.Landing.Calendar -> Unit
                 is BookingDeepLinkResolver.Landing.Date -> {
                     landOn(landing.date)

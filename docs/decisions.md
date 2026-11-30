@@ -5401,3 +5401,106 @@ by the Help row's name; kebab on Notes → Help at the Notes section, from Expen
 Expenses section, both far below the first viewport;
 `menuOrigin_survivesActivityRecreation`; `menuOpenedByAppLinkAfterTheKebabMenuClosed_opensHelpAtTheTop`:
 the origin is forgotten when the Menu closes).
+
+## ADR-116 — Business switcher, first-sign-in picker, create another business (2026-11-30)
+
+**Status:** accepted (kupraki's multi-business feature, step 5 of 5; design: kupraki picked
+Option B, "Bottom sheet / dialog, Create pinned"). Builds on ADR-113 (usable set,
+`select()`), ADR-107 (sheets), ADR-112/115 (app bar = business name, sync cloud, kebab).
+No `core:model`/`core:database`/repository-interface change, no Room schema bump, no new DI
+binding (`ActiveBusinessSelector` and `ActiveBusinessSelectionStore` were already bound;
+`TestAuthModule`/`TestSyncModule` unchanged). Two additive strings,
+`business.booking_edit_refused` and `business.switcher.unavailable` (shared `business.*`
+fragment, en/hi/hi-Latn).
+
+**Decision.**
+1. **App bar.** The business name is a button (`BusinessSwitcherTitle`: the auto-sized name
+   plus a decorative ▾; accessibility name `business.switcher.open`, "{business}, switch
+   business"). It is not icon-only, so no `ExplainableIcon`.
+2. **Switcher sheet** (`BusinessSwitcherSheet`, on `ScrollableSheetScaffold`): header
+   `business.switcher.title`; one `BusinessChoiceRow` per usable business in provider order
+   (owned first, then name); two-line rows whose name wraps; the open business tinted, with
+   a check, "{role} · Current" and `selected` semantics; **Create new business pinned in the
+   footer, always last** — a one-business account sees its business plus Create. The rows
+   live in `feature:onboarding` (`ui/BusinessChoiceList.kt`, public) so the picker and the
+   sheet share them; `app` already depends on every feature. Tapping the open business only
+   closes the sheet.
+3. **Switch** (`MainViewModel.switchBusiness`, viewModelScope so a recomposition cannot cut
+   it): `select()` (refused unless usable — never a pending, revoked or foreign business),
+   wait until it is the active business (if it does not follow within 5 s, a refusal: the
+   change below then adopts whatever became active), compute that member's tabs, and publish the
+   outcome as `pendingSwitch` STATE, read with the lifecycle (a channel was consumed by a
+   stopped activity instance in the e2e run). The shell then pops the WHOLE back stack
+   (`popUpTo(0)` inclusive, nothing saved) and `clearBackStack`s EVERY tab, the landing tab
+   included: a tab can be on the back stack and still hold a saved stack from an earlier tab
+   switch (the tab gate pushes the new first tab fresh), and a later `restoreState` would
+   bring the old business's screens back. It lands on the first visible tab (Menu with none)
+   and shows `business.switcher.switched`; a refused pick shows `business.switcher.unavailable`.
+   A pointer switch only: works offline, and unsynced outbox rows of the old business keep
+   pushing (payloads carry `business_id`, RLS per row). `switchInFlight` (rows disabled,
+   reminder routing held) lasts until the shell applied the reset and `businessRouting` shows
+   the new business. `navigateToTab` pops the Create page unsaved, like the Menu. When the
+   active business changes WITHOUT a switch (a sync revoked access, a sign-in over the running
+   app picked another one, process death between select and reset), the shell adopts it with
+   the same reset and no snackbar; the business it last showed is kept in saved state.
+4. **First-sign-in picker** (`OnboardingStep.PICK_BUSINESS`, `PickBusinessScreen`): after a
+   sign-in, 2+ usable businesses and no usable remembered id → the same rows full screen,
+   none marked, Create last; picking calls `select()` and finishes. Exactly one → it is
+   selected and loaded; none → the create/join fork as before. Onboarding does not run on a
+   relaunch, and a re-sign-in that kept a usable remembered id skips the picker. Create from
+   the picker uses the onboarding form; back returns to the picker. A re-sign-in with a usable
+   remembered business writes nothing and changes nothing (ADR-089: back returns to where the
+   user was). Over the running app, back on the picker is held (leaving would keep a business
+   nobody chose); if it opens another business, the shell adopts it (3).
+5. **Create new business** (`CREATE_BUSINESS_ROUTE`, `business/new?createOnly=true`, in
+   `onboardingGraph`): the onboarding create form (`onboarding.create.*`) under a top bar
+   titled `business.switcher.create`, back closes it, no Google step (it was offered at the
+   first onboarding; Settings links later). The owner is the live session, else the account
+   this device belongs to (ADR-113 `accountIdentity`), so a business created while the
+   session loads or is lost is usable and syncs after sign-in. One tap is one business: a
+   submit while saving or after success is ignored, the page stays busy (back held) until the
+   switch lands, and the three writes (business, owner member, presets) run `NonCancellable`.
+   On success the shell runs the same switch as (3). Every onboarding create (fork, picker)
+   also selects the new business. With no account at all (device-local mode) Create stays
+   available, as the first business was created: offline-first never blocks.
+6. **Reminder for another business** (ADR-098 §4 completed): `BookingDeepLinkResolver`
+   returns `Landing.OtherBusiness` when the LINK's business id differs from the active one,
+   is usable AND the local booking row belongs to it; the calendar then leaves the link
+   pending. The shell (routing only once `businessRouting` has real values, never cold-start
+   placeholders) switches (3) with the same check in the ViewModel, so a stale or crafted
+   intent naming a business but no booking of it changes nothing. It lands on Booking when
+   that member can view it (else drops the link) and re-parks the link for the new calendar
+   (the old one may have consumed it mid-switch) unless a newer link is pending, which opens
+   the card. Reminder routing is held on the Create new business page, so a reset never drops
+   a business being created. A link for a business the account cannot use keeps the plain calendar landing;
+   a legacy link without a business id never switches. Reminders still fire for every
+   business (ADR-098, kupraki's default).
+7. **Booking edit refused** (left open by ADR-113): a Save of an edit whose business is not
+   usable shows `business.booking_edit_refused` (`FormBlocker.BusinessUnavailable`); a tap
+   before the form loaded, or for a booking that is gone, stays ignored.
+8. **Help.** No new screen id: the create page reports `APP_SHELL` (the guide's
+   `create_business` task) and the sheet sets it as overlay. `guide.json` already describes
+   this UI (`app_shell.switch_business`, `app_shell.create_business`,
+   `sign_in.choose_business`), so it is unchanged.
+
+Defaults kept (kupraki): the remembered business is per device and wiped at sign-out;
+view-only members see Create new business; order owned first, then by name.
+
+**Tests.** Feature, not a defect: no red-first test. Unit: `OnboardingViewModelTest` (picker
+for 2+, none remembered; one loads it; usable remembered skips; stale remembered still
+picks; pick selects; non-usable pick refused; create from picker; create-only mode, owner
+under a lost session), `BusinessSwitcherSheetTest` (Create last with 1 and 3, one current),
+`PickBusinessScreenTest`, `BusinessSwitchingTest` (lands on first tab; reminder switch rules),
+`MainViewModelSwitchTest` (new business's tabs; non-usable refused; reminder only for a
+booking of that business; routing waits for real values), `BookingDeepLinkResolverTest`/
+`BookingCalendarViewModelTest` (other usable business stays pending, opens after the
+switch; mismatched booking never switches), `BookingFormViewModelTest` (refusal explained),
+create-only double submit. e2e (en/hi/hi-Latn): `BusinessSwitcher*Test` (order, one current,
+Create last, lands on the first tab), `CreateBusinessFromSwitcher*Test`,
+`PickBusinessScreen*DeviceTest`; en/hi: `ReminderSwitchesBusiness*Test`,
+`SwitchDropsOldBusinessScreens*Test` (a saved ledger of the old business never returns; it
+failed on the first version of the reset).
+Known limits: the hermetic suite pins Supabase unconfigured, so a real sign-in reaching the
+picker is not e2e-covered (the step decision is unit-tested; the screen is device-tested).
+After a reset onto a tab that is not the graph's start destination, a later tab switch
+pushes over it instead of popping (same as after onboarding completion today).

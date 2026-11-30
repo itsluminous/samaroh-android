@@ -33,6 +33,62 @@ class BookingDeepLinkResolverTest {
     }
 
     @Test
+    fun `link for another usable business asks for a switch first`() {
+        val landing =
+            BookingDeepLinkResolver.resolve(
+                "biz-2",
+                Fixtures.BUSINESS_ID,
+                booking.copy(businessId = "biz-2"),
+                canView = true,
+                setOf(Fixtures.BUSINESS_ID, "biz-2"),
+            )
+        assertThat(landing).isEqualTo(Landing.OtherBusiness("biz-2"))
+    }
+
+    @Test
+    fun `link naming a usable business but carrying another business's booking never switches`() {
+        // Stale or crafted: the booking row is not one of biz-2's.
+        val landing =
+            BookingDeepLinkResolver.resolve("biz-2", Fixtures.BUSINESS_ID, booking, canView = true, setOf(Fixtures.BUSINESS_ID, "biz-2"))
+        assertThat(landing).isEqualTo(Landing.Calendar)
+        val unknown =
+            BookingDeepLinkResolver.resolve(
+                "biz-2",
+                Fixtures.BUSINESS_ID,
+                booking = null,
+                canView = true,
+                setOf(Fixtures.BUSINESS_ID, "biz-2"),
+            )
+        assertThat(unknown).isEqualTo(Landing.Calendar)
+    }
+
+    @Test
+    fun `link for another business the account cannot use never switches`() {
+        val landing =
+            BookingDeepLinkResolver.resolve(
+                "biz-2",
+                Fixtures.BUSINESS_ID,
+                booking.copy(businessId = "biz-2"),
+                canView = true,
+                setOf(Fixtures.BUSINESS_ID),
+            )
+        assertThat(landing).isEqualTo(Landing.Calendar)
+    }
+
+    @Test
+    fun `legacy link without a business id never switches, even for a usable business`() {
+        val landing =
+            BookingDeepLinkResolver.resolve(
+                null,
+                Fixtures.BUSINESS_ID,
+                booking.copy(businessId = "biz-2"),
+                canView = true,
+                setOf(Fixtures.BUSINESS_ID, "biz-2"),
+            )
+        assertThat(landing).isEqualTo(Landing.Calendar)
+    }
+
+    @Test
     fun `unknown booking id lands on the calendar as-is`() {
         val landing = BookingDeepLinkResolver.resolve(Fixtures.BUSINESS_ID, Fixtures.BUSINESS_ID, booking = null, canView = true)
         assertThat(landing).isEqualTo(Landing.Calendar)

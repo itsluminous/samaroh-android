@@ -12,10 +12,12 @@ import com.itsluminous.samaroh.core.auth.GoogleSignInOutcome
 import com.itsluminous.samaroh.core.auth.MembershipRefreshResult
 import com.itsluminous.samaroh.core.auth.MembershipRefresher
 import com.itsluminous.samaroh.core.auth.Session
+import com.itsluminous.samaroh.core.auth.SessionActiveBusinessProvider
 import com.itsluminous.samaroh.core.auth.SessionHolder
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.repository.EventTypeRepository
 import com.itsluminous.samaroh.core.data.repository.MemberRepository
+import com.itsluminous.samaroh.core.data.settings.ActiveBusinessSelectionStore
 import com.itsluminous.samaroh.core.data.sync.SyncAuthGate
 import com.itsluminous.samaroh.core.data.sync.SyncAuthState
 import com.itsluminous.samaroh.core.data.sync.SyncScheduler
@@ -28,6 +30,7 @@ import com.itsluminous.samaroh.core.testing.MainDispatcherRule
 import com.itsluminous.samaroh.feature.onboarding.logo.LogoProcessor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -57,11 +60,18 @@ class OnboardingViewModelTest {
     private val fakeLocale = FakeLocaleApplier()
 
     private val fakeAuthGate = FakeSyncAuthGate()
+    private val selectionStore = FakeSelectionStore()
+
+    /** The REAL usable-set provider (ADR-113) over the fakes: the picker sees what the shell sees. */
+    private val selector by lazy {
+        SessionActiveBusinessProvider(fakeBusinessRepo, fakeMemberRepo, fakeSessionHolder, selectionStore)
+    }
 
     private fun viewModel(
         supabaseConfigured: Boolean = true,
         googleConfigured: Boolean = true,
         startAtSignIn: Boolean = false,
+        createOnly: Boolean = false,
     ): OnboardingViewModel {
         val config =
             AuthConfig(
@@ -82,8 +92,11 @@ class OnboardingViewModelTest {
             googleIdTokenFetcher = GoogleIdTokenFetcher(config),
             authConfig = config,
             clock = Clock.fixed(now, ZoneOffset.UTC),
-            savedStateHandle = SavedStateHandle(mapOf(ONBOARDING_ARG_START_AT_SIGN_IN to startAtSignIn)),
+            savedStateHandle =
+                SavedStateHandle(mapOf(ONBOARDING_ARG_START_AT_SIGN_IN to startAtSignIn, ONBOARDING_ARG_CREATE_ONLY to createOnly)),
             syncAuthGate = fakeAuthGate,
+            businessSelector = selector,
+            selectionStore = selectionStore,
         )
     }
 
@@ -436,6 +449,174 @@ class OnboardingViewModelTest {
             assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.FORK)
         }
 
+    // ---- First-sign-in business picker (ADR-116) ----
+
+    private suspend fun seedOwned(vararg names: String) {
+        names.forEachIndexed { index, name -> fakeBusinessRepo.saveBusiness(business("biz-$index", name, ownerUserId = session.userId)) }
+    }
+
+    @Test
+    fun `two or more usable businesses and nothing remembered show the picker`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Zeta Hall", "Alpha Lawn", "Moti Bagh")
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.PICK_BUSINESS)
+            assertThat(vm.usableBusinesses.first { it.size == 3 }.map { it.business.name })
+                .containsExactly("Alpha Lawn", "Moti Bagh", "Zeta Hall")
+                .inOrder()
+            assertThat(selectionStore.id.value).isNull()
+            // First sign-in: nothing before the picker; back leaves the app as on any first screen.
+            assertThat(vm.canGoBack()).isFalse()
+        }
+
+    @Test
+    fun `exactly one usable business loads it without the picker`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Only Hall")
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(selectionStore.id.value).isEqualTo("biz-0")
+        }
+
+    @Test
+    fun `a usable remembered business skips the picker`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Alpha Lawn", "Zeta Hall")
+            selectionStore.id.value = "biz-1"
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo("biz-1")
+        }
+
+    @Test
+    fun `a remembered business that is no longer usable still shows the picker`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Alpha Lawn", "Zeta Hall")
+            selectionStore.id.value = "biz-gone"
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.PICK_BUSINESS)
+        }
+
+    @Test
+    fun `picking a business selects it and finishes`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Alpha Lawn", "Zeta Hall")
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.pickBusiness("biz-1")
+
+            assertThat(selectionStore.id.value).isEqualTo("biz-1")
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo("biz-1")
+        }
+
+    @Test
+    fun `picking a business the account cannot use is refused and the picker stays`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Alpha Lawn", "Zeta Hall")
+            fakeBusinessRepo.saveBusiness(business("biz-foreign", "Not Mine", ownerUserId = "someone-else"))
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.pickBusiness("biz-foreign")
+
+            assertThat(selectionStore.id.value).isNull()
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.PICK_BUSINESS)
+        }
+
+    @Test
+    fun `create from the picker returns to the picker on back and selects the new business`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Alpha Lawn", "Zeta Hall")
+            val vm = viewModel()
+            vm.submitEmailAuth("user@example.com", "secret123")
+            vm.createFromPicker()
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.CREATE_BUSINESS)
+            assertThat(vm.goBack()).isTrue()
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.PICK_BUSINESS)
+
+            vm.createFromPicker()
+            vm.updateForm(CreateBusinessForm(name = "New Vatika", ownerName = "Asha"))
+            vm.submitCreateBusiness()
+
+            val created = fakeBusinessRepo.saved.single { it.name == "New Vatika" }
+            assertThat(selectionStore.id.value).isEqualTo(created.id)
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.LINK_GOOGLE)
+        }
+
+    @Test
+    fun `create-only mode opens the form, back leaves it and success ends without the Google step`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Alpha Lawn")
+            val vm = viewModel(createOnly = true)
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.CREATE_BUSINESS)
+            assertThat(vm.canGoBack()).isFalse()
+            assertThat(vm.goBack()).isFalse()
+
+            vm.updateForm(CreateBusinessForm(name = "Second Hall", ownerName = "Asha"))
+            vm.submitCreateBusiness()
+
+            val created = fakeBusinessRepo.saved.single { it.name == "Second Hall" }
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(vm.uiState.value.activeBusinessId).isEqualTo(created.id)
+            // The shell selects it (one switch path); usable for this account right away.
+            assertThat(selector.usableBusinesses.first().map { it.business.id }).contains(created.id)
+        }
+
+    @Test
+    fun `create-only mode - a second submit after success creates no second business`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            val vm = viewModel(createOnly = true)
+            vm.updateForm(CreateBusinessForm(name = "Second Hall", ownerName = "Asha"))
+            vm.submitCreateBusiness()
+            vm.submitCreateBusiness()
+
+            assertThat(fakeBusinessRepo.saved.count { it.name == "Second Hall" }).isEqualTo(1)
+            // Spent form: still busy until the shell lands in the new business (back is held too).
+            assertThat(vm.uiState.value.isBusy).isTrue()
+        }
+
+    @Test
+    fun `a re-sign-in with the one usable business already remembered writes nothing`() =
+        runTest {
+            fakeSessionHolder.flow.value = session
+            seedOwned("Only Hall")
+            selectionStore.id.value = "biz-0"
+            val vm = viewModel(startAtSignIn = true)
+            vm.submitEmailAuth("user@example.com", "secret123")
+            assertThat(vm.uiState.value.step).isEqualTo(OnboardingStep.DONE)
+            assertThat(selectionStore.writes).isEqualTo(0)
+        }
+
+    @Test
+    fun `create-only mode with a lost session owns the business as the device's account`() =
+        runTest {
+            fakeSessionHolder.identity.value = Session(userId = "uid-last", email = "")
+            val vm = viewModel(createOnly = true)
+            vm.updateForm(CreateBusinessForm(name = "Offline Hall", ownerName = "Asha"))
+            vm.submitCreateBusiness()
+
+            val created = fakeBusinessRepo.saved.single()
+            assertThat(created.ownerUserId).isEqualTo("uid-last")
+            assertThat(fakeMemberRepo.saved.single().userId).isEqualTo("uid-last")
+        }
+
     @Test
     fun `create business validates required name and owner`() =
         runTest {
@@ -592,6 +773,10 @@ private class FakeSessionHolder : SessionHolder {
     val flow = MutableStateFlow<Session?>(null)
     override val session: Flow<Session?> = flow
 
+    /** Account identity while the session is loading or lost (ADR-113); null = follow [session]. */
+    val identity = MutableStateFlow<Session?>(null)
+    override val accountIdentity: Flow<Session?> = kotlinx.coroutines.flow.combine(flow, identity) { live, last -> live ?: last }
+
     override suspend fun signOut() {
         flow.value = null
     }
@@ -688,4 +873,16 @@ private class FakeLocaleApplier : LocaleApplier {
     }
 
     override fun current(): String? = applied.lastOrNull()
+}
+
+private class FakeSelectionStore : ActiveBusinessSelectionStore {
+    val id = MutableStateFlow<String?>(null)
+    override val selectedBusinessId: Flow<String?> = id
+
+    var writes = 0
+
+    override suspend fun setSelectedBusinessId(businessId: String) {
+        writes++
+        id.value = businessId
+    }
 }
