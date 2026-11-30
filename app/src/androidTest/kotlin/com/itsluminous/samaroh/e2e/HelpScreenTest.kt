@@ -1,5 +1,8 @@
 package com.itsluminous.samaroh.e2e
 
+import android.content.Intent
+import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
@@ -9,7 +12,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.test.platform.app.InstrumentationRegistry
 import com.google.common.truth.Truth.assertThat
+import com.itsluminous.samaroh.MainActivity
+import com.itsluminous.samaroh.core.data.navigation.CurrentScreenTracker
 import com.itsluminous.samaroh.core.data.navigation.HelpScreenIds
 import com.itsluminous.samaroh.core.help.HelpGuideSource
 import com.itsluminous.samaroh.core.help.HelpScreen
@@ -22,7 +28,8 @@ import javax.inject.Inject
 /**
  * ADR-108 in-app Help on the real shell: Menu → Help lists the guide in the run's language,
  * search narrows it, "Show me" lands on the task's screen (a tab's inner form, a Menu
- * subscreen), and the app-bar `?` opens Help at the current screen's section.
+ * subscreen). Help lives in the Menu (ADR-115): there is no app-bar help icon, and the
+ * Menu's Help row opens the guide at the section of the screen the kebab was tapped on.
  */
 abstract class HelpScreenTest(
     localeTag: String,
@@ -73,8 +80,8 @@ abstract class HelpScreenTest(
     fun menuHelp_listsGuide_searchFinds_showMeOpensBookingForm() {
         waitForText(string(R.string.booking_summary_this_month))
         openHelpFromMenu()
-        // The first guide screen's title renders in the run's language.
-        waitForText(screen(HelpScreenIds.APP_SHELL).title[localeTag])
+        // Opened from the calendar: its section title renders in the run's language.
+        waitForText(screen(HelpScreenIds.BOOKING_CALENDAR).title[localeTag])
 
         // Search by the add-booking task title → that task row appears; tap it → steps + Show me.
         val addBooking = task(HelpScreenIds.BOOKING_CALENDAR, "add_booking")
@@ -99,26 +106,87 @@ abstract class HelpScreenTest(
         waitForText(string(R.string.settings_language_picker_title))
     }
 
-    @Test
-    fun questionMark_opensHelpAtCurrentScreen_andIsHiddenOnHelp() {
-        waitForText(string(R.string.booking_summary_this_month))
-        waitForContentDescription(string(R.string.menu_help_for_this_screen)).tap()
-        // Help opened pre-scrolled: the calendar section header is on screen.
-        waitForText(screen(HelpScreenIds.BOOKING_CALENDAR).title[localeTag]).assertIsDisplayed()
-        // The `?` is gone while Help is open (no second Help over Help).
+    private fun assertNoContentDescription(label: String) {
         assertThat(
             compose
-                .onAllNodesWithContentDescription(string(R.string.menu_help_for_this_screen), useUnmergedTree = true)
+                .onAllNodesWithContentDescription(label, useUnmergedTree = true)
                 .fetchSemanticsNodes()
                 .isEmpty(),
         ).isTrue()
-        compose.onAllNodesWithText(string(R.string.common_menu_help), useUnmergedTree = true).onFirst().assertIsDisplayed()
+    }
+
+    private fun openTab(
+        @StringRes label: Int,
+        screenId: String,
+    ) {
+        waitForText(string(label)).tap()
+        compose.waitUntil(UI_TIMEOUT_MS) { CurrentScreenTracker.state.value.effective == screenId }
+    }
+
+    @Test
+    fun noAppBarHelpIcon_menuHelpOpensAtTheScreenTheKebabWasTappedOn() {
+        waitForText(string(R.string.booking_summary_this_month))
+        // The title bar has no help icon any more (ADR-115): only sync + Menu kebab. No
+        // icon names itself after the old button or after Help.
+        assertNoContentDescription(string(R.string.menu_help_for_this_screen))
+        assertNoContentDescription(string(R.string.common_menu_help))
+
+        // Kebab on Notes → Menu → Help: pre-scrolled to the Notes section, far below the
+        // first viewport, so the guide's top would not show it. (Not Files: that section's
+        // title is also the bottom-bar label, which would match anywhere.)
+        openTab(R.string.notes_nav_tab, HelpScreenIds.NOTES)
+        openHelpFromMenu()
+        waitForText(screen(HelpScreenIds.NOTES).title[localeTag]).assertIsDisplayed()
 
         // A bottom-bar tap from inside the Menu pops it and lands on the tab (ADR-087, fixed
         // in ADR-108: the Menu is popped WITHOUT being saved as the tab's state).
-        waitForText(string(R.string.common_nav_booking)).tap()
+        openTab(R.string.common_nav_expenses, HelpScreenIds.EXPENSES_HOME)
+
+        // From Expenses the same Help row opens the Expenses section instead.
+        openHelpFromMenu()
+        waitForText(screen(HelpScreenIds.EXPENSES_HOME).title[localeTag]).assertIsDisplayed()
+    }
+
+    @Test
+    fun menuOrigin_survivesActivityRecreation() {
         waitForText(string(R.string.booking_summary_this_month))
-        waitForContentDescription(string(R.string.menu_help_for_this_screen)).assertIsDisplayed()
+        // Kebab on Notes → Menu; recreate the activity (what a language switch from Settings
+        // does): the back stack AND the origin come back.
+        openTab(R.string.notes_nav_tab, HelpScreenIds.NOTES)
+        waitForContentDescription(string(R.string.common_nav_menu)).tap()
+        waitForText(string(R.string.common_menu_help))
+        scenario.recreate()
+        waitForText(string(R.string.common_menu_help)).tap()
+        waitForText(string(R.string.menu_help_search_placeholder))
+        waitForText(screen(HelpScreenIds.NOTES).title[localeTag]).assertIsDisplayed()
+    }
+
+    @Test
+    fun menuOpenedByAppLinkAfterTheKebabMenuClosed_opensHelpAtTheTop() {
+        waitForText(string(R.string.booking_summary_this_month))
+        // Kebab on Notes records it; leaving the Menu by a bar tap forgets it.
+        openTab(R.string.notes_nav_tab, HelpScreenIds.NOTES)
+        waitForContentDescription(string(R.string.common_nav_menu)).tap()
+        waitForText(string(R.string.common_menu_help))
+        openTab(R.string.common_nav_booking, HelpScreenIds.BOOKING_CALENDAR)
+
+        // The Menu opened by an App Link (warm: singleTask → onNewIntent) has no origin.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://samaroh-web.vercel.app/$localeTag/menu"))
+                .setClass(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        waitForText(string(R.string.common_menu_help)).tap()
+        waitForText(string(R.string.menu_help_search_placeholder))
+        // Help at the top: the first guide screen is on display, the Notes section is not.
+        waitForText(screen(HelpScreenIds.APP_SHELL).title[localeTag]).assertIsDisplayed()
+        assertThat(
+            compose
+                .onAllNodesWithText(screen(HelpScreenIds.NOTES).title[localeTag], useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        ).isTrue()
     }
 }
 

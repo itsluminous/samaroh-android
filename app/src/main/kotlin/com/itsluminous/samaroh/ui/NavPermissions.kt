@@ -1,5 +1,6 @@
 package com.itsluminous.samaroh.ui
 
+import com.itsluminous.samaroh.core.data.navigation.HelpScreenIds
 import com.itsluminous.samaroh.core.model.MemberPermissions
 import com.itsluminous.samaroh.feature.booking.BOOKING_ROUTE
 import com.itsluminous.samaroh.feature.expenses.EXPENSES_ROUTE
@@ -71,6 +72,13 @@ object NavPermissions {
      * inside the Menu graph itself (it is already open — a second push would stack it).
      */
     fun showsMenuKebab(hierarchyRoutes: List<String>): Boolean = MENU_TAB_ROUTE !in hierarchyRoutes
+
+    /**
+     * The screen the Menu's Help row opens (ADR-115) when the kebab is tapped while
+     * [effectiveScreen] (`CurrentScreenTracker`, overlay first) is on display: that screen,
+     * or null (Help opens at the top) when none is known or it is the Help screen itself.
+     */
+    fun helpOriginForKebab(effectiveScreen: String?): String? = effectiveScreen?.takeIf { it.isNotBlank() && it != HelpScreenIds.HELP }
 
     /**
      * What the Menu home's back arrow does, or null for no arrow. [hasParent]: the Menu was

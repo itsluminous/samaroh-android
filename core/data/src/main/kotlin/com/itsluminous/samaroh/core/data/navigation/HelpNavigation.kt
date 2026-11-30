@@ -39,8 +39,9 @@ object HelpScreenIds {
 
     /**
      * The in-app Help screen itself — NOT a guide screen (there is no help page about the
-     * help page). The tracker reports it so the shell can hide the contextual `?` while
-     * Help is open; the assistant context treats it like any unknown screen (index page).
+     * help page). The tracker reports it so the shell never records Help as the screen the
+     * Menu was opened from (ADR-115); the assistant context treats it like any unknown
+     * screen (index page).
      */
     const val HELP = "help"
 
@@ -165,7 +166,7 @@ data class CurrentScreen(
     val screen: String? = null,
     val overlay: String? = null,
 ) {
-    /** The id the assistant context and the contextual `?` resolve: the overlay wins. */
+    /** The id the assistant context and the Menu's Help origin resolve: the overlay wins. */
     val effective: String? get() = overlay ?: screen
 }
 
@@ -174,7 +175,7 @@ data class CurrentScreen(
  * their inner destination with [setScreen] (the nav graph of the shell only knows the TAB,
  * every feature runs its own nested `NavHost`), screens hosting a sheet with its own guide
  * page report it with [setOverlay]. `MainActivity.onProvideAssistContent` and the shell's
- * contextual `?` read [state].
+ * kebab (it records the screen the Menu is opened from, ADR-115) read [state].
  *
  * A plain singleton on purpose: it has no dependencies, every feature host touches it
  * from composition, and `MainActivity` reads it synchronously when the assistant asks.

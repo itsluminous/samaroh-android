@@ -33,7 +33,7 @@ Sign-In, Drive backups and Calendar sync.
 | `feature:files` | Drive-indexed file storage (ADR-085): folder tree + breadcrumbs, global search, grid/list, upload staging via system picker (`FileUploadIntake`), owner access editor, `FilesSession` perm gate; share-chooser "Save to Files" landing (ADR-086); rename/move + lazy `FolderPickerDialog`, non-image open via `FilesFileProvider` `ACTION_VIEW` (ADR-090) | done |
 | `feature:expenses` | party ledger, business/personal party flag (ADR-027), party edit/cascade delete (ADR-028), attachments, `ExpensesSession` perm gate, **expense against an event** (ADR-101/ADR-106: `expenses.booking_id` + `parties.booking_id` ← shared migrations 012/014 / Room v15, the English **event party** `EventPartyName`, `entry_for_booking` route, ledger **Show event** → booking card) | done |
 | `feature:inventory` | stock + masterlist, FIFO (ADR-012), item detail w/ txn history, `ui/MasterItemDialogs.kt` (shared add/edit/delete dialogs), `InventorySession` perm gate | done |
-| `feature:menu` | settings (language/theme/reminders/icon-crossfade slider/form fields), sync-status screen (`SyncEntryDisplay`), members, business profile, about (version, source link, UPI donate), **Help** (`ui/help/`: the guide in the app language, search, Show me — ADR-108) | done |
+| `feature:menu` | settings (language/theme/reminders/icon-crossfade slider/form fields), sync-status screen (`SyncEntryDisplay`), members, business profile, about (version, source link, UPI donate), **Help** (`ui/help/`: the guide in the app language, search, Show me — ADR-108; the only Help entry, opening at the screen the kebab was tapped on — ADR-115) | done |
 | `feature:onboarding` | sign-in/sign-up, create/join business, Google link, offline continue | done |
 | `feature:reports` | ten reports, Compose charts, totals rows, personal-expenses report, CSV/PDF export | done |
 
@@ -120,7 +120,8 @@ sees). The `hiltJavaCompileDebugAndroidTest` task in the gate catches this on ev
    Wording drift (a step that no longer matches what the screen does) is NOT machine-checked —
    re-read the affected screen's tasks when you touch its UI. Every feature host reports its
    destination to `CurrentScreenTracker`; a new screen needs a `HelpScreenIds` entry (or a
-   mapping onto an existing one) so the `?` icon and Gemini land on the right page.
+   mapping onto an existing one) so Menu → Help (it opens at the screen the kebab was
+   tapped on, ADR-115) and Gemini land on the right page.
 
 ## Commit convention
 

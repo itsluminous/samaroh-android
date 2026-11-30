@@ -58,8 +58,8 @@ import com.itsluminous.samaroh.feature.menu.ui.MenuScreenScaffold
  * In-app Help (ADR-108): the single-source guide rendered in the app language — screen
  * sections with their summary, each task collapsible into numbered steps, a "Show me"
  * button that lands on the task's screen, a share icon per section with the public help
- * page link, and a search box over everything (both languages). The `?` app-bar icon
- * opens it pre-scrolled to the current screen's section.
+ * page link, and a search box over everything (both languages). Opened from the Menu's Help
+ * row it is pre-scrolled to the section of the screen the kebab was tapped on (ADR-115).
  *
  * Tasks the member cannot perform are not listed (hide-not-grey, filtered in the ViewModel).
  */
@@ -91,7 +91,7 @@ fun HelpScreen(
                 )
                 return@Column
             }
-            // The `?` affordance: scroll ONCE to the requested screen's section header.
+            // Help for the screen the Menu was opened from (ADR-115): scroll ONCE to its header.
             ScrollToInitialScreen(listState = listState, screens = screens, initialScreenId = state.initialScreenId)
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 screens.forEach { screen ->

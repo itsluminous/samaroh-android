@@ -100,4 +100,13 @@ class MenuSearchIndexTest {
         assertThat(routes).containsNoDuplicates()
         routes.forEach { route -> assertThat(route).isNotEmpty() }
     }
+
+    @Test
+    fun `help opens at the screen the menu was opened from, else at the top (ADR-115)`() {
+        assertThat(routeFor(MenuScreenTarget.HELP, "inventory_masterlist")).isEqualTo("menu_help?screen=inventory_masterlist")
+        assertThat(routeFor(MenuScreenTarget.HELP, null)).isEqualTo("menu_help?screen=")
+        assertThat(routeFor(MenuScreenTarget.HELP)).isEqualTo("menu_help?screen=")
+        // Only Help reads the origin.
+        assertThat(routeFor(MenuScreenTarget.SETTINGS, "inventory_masterlist")).isEqualTo(routeFor(MenuScreenTarget.SETTINGS))
+    }
 }

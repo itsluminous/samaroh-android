@@ -5357,3 +5357,47 @@ a fixed height. M3 `AlertDialog` actions already wrap (FlowRow) and are unchange
 `FitButtonRowTest` (scale search, budgets, shared size, floor → stack, packed mode),
 `ReminderActionRowFitTest` (en / hi / hi-Latn at font scale 1.3 / 1.5 / 2.0 on 328dp and
 284dp rows: one row, equal widths, one line, one shared size).
+
+## ADR-115 — Help moves into the Menu; no app-bar `?` (2026-11-30)
+
+**Status:** accepted (owner requirement, kupraki verbatim: "move the help icon to be inside
+three dot menu."). Contract: shared `docs/files-tab-design.md` D15 / §6 "Navigation",
+amended 2026-11-30; web follows in its `docs/decisions.md` entry of the same date.
+Supersedes ADR-108 §6 (the contextual `?` `ExplainableIcon` in the app bar). No schema,
+permission-shape, repository or string-key change; `menu.help.for_this_screen` stays in the
+catalog, unused on Android (the usage audit only warns).
+
+**Decision.** The kebab (ADR-087) is a direct push of the Menu graph, not a dropdown, so the
+Help "inside the three-dot menu" is the Menu home's existing Help row; no new chrome.
+1. The app bar is business name, sync cloud, kebab. The `?` icon and its
+   `openHelpForCurrentScreen` / `openHelp` plumbing are gone.
+2. Tapping the kebab records the screen on display: `NavPermissions.helpOriginForKebab`
+   over `CurrentScreenTracker.state.effective` (an open sheet with its own guide page wins,
+   as the `?` did; null, blank and `HELP` give null). The shell keeps it in
+   `helpOriginState` (`rememberSaveable`: a language switch from Settings recreates the
+   activity and restores the back stack, so the origin is restored too) and clears it when
+   the Menu graph is no longer on the BACK STACK (`getBackStackEntry(MENU_TAB_ROUTE)` fails,
+   checked once per back-stack change; no back stack yet = unknown, so a recreation does not
+   wipe the restored origin), not when something is pushed over it (sign-in from the
+   identity row keeps it). A Menu
+   opened another way after that (App Link `/menu…`, a root Menu for a member with no
+   module) has no origin; an App Link that arrives while the kebab's Menu is still open
+   keeps it (same Menu visit). Help "Show me" landings inside the Menu do not touch it.
+3. `menuGraph(helpOrigin: State<String?>)` (replaces `openHelp`/`onHelpConsumed`):
+   `routeFor(MenuScreenTarget.HELP, origin)` → `menu_help?screen=<origin>`, so the Help row
+   AND the Help search result open the guide at that section (the existing
+   `HelpViewModel.SCREEN_ARG` pre-scroll); null opens it at the top. The origin stays the
+   kebab's screen while the user moves between Menu subscreens. Web differs here: a web
+   Menu subpage has no back arrow to the Menu home, so its Menu links report the subpage
+   itself (shared D15).
+4. Unchanged: `onProvideAssistContent` (assistant context), `CurrentScreenTracker`
+   reporting, the guide's screen ids and `routes.json`.
+
+**Tests.** Feature, not a defect: no red-first test. `NavPermissionsTest` (origin = screen
+or overlay; null/blank/HELP → none), `MenuSearchIndexTest` (Help route carries the origin,
+other targets ignore it), e2e `HelpScreenEn/Hi/HiLatnTest`
+(`noAppBarHelpIcon_menuHelpOpensAtTheScreenTheKebabWasTappedOn`: no help icon by label or
+by the Help row's name; kebab on Notes → Help at the Notes section, from Expenses → the
+Expenses section, both far below the first viewport;
+`menuOrigin_survivesActivityRecreation`; `menuOpenedByAppLinkAfterTheKebabMenuClosed_opensHelpAtTheTop`:
+the origin is forgotten when the Menu closes).

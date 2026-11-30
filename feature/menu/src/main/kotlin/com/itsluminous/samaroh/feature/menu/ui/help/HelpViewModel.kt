@@ -33,7 +33,7 @@ data class HelpUiState(
     /** Guide parsed and grants known — null while loading (the screen shows nothing yet). */
     val screens: List<HelpScreen>? = null,
     val query: String = "",
-    /** The screen's section the list should open on (the `?` affordance), or null. */
+    /** The section the list opens on (the screen the Menu was opened from, ADR-115), or null. */
     val initialScreenId: String? = null,
 ) {
     /** Whether the list shows search results rather than the full guide. */

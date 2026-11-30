@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -65,7 +64,6 @@ import com.itsluminous.samaroh.applink.AppLink
 import com.itsluminous.samaroh.core.data.navigation.BookingExpenseDraftHolder
 import com.itsluminous.samaroh.core.data.navigation.CurrentScreenTracker
 import com.itsluminous.samaroh.core.data.navigation.HelpNavigationHolder
-import com.itsluminous.samaroh.core.data.navigation.HelpScreenIds
 import com.itsluminous.samaroh.core.data.share.ShareAction
 import com.itsluminous.samaroh.core.data.share.ShareIntakeHolder
 import com.itsluminous.samaroh.core.data.share.ShareRouting
@@ -270,14 +268,29 @@ fun SamarohApp(
         navController.navigate(ONBOARDING_SIGN_IN_ROUTE) { launchSingleTop = true }
     }
 
-    // Contextual help (ADR-108): the `?` app-bar icon opens Help scrolled to the section of
-    // the screen on display (CurrentScreenTracker, kept current by the feature hosts).
-    // The requested screen id travels to the Menu host as a State (ADR-099); "" = top.
+    // Help lives in the Menu (ADR-115, replaces ADR-108's app-bar `?`): the kebab records
+    // the screen on display (CurrentScreenTracker, kept current by the feature hosts) and
+    // the Menu's Help row opens the guide at that screen's section. It reaches the Menu
+    // host as a State (ADR-099), survives activity recreation (a language switch from the
+    // Menu recreates it; the back stack is restored, so the origin must be too) and is
+    // forgotten once the Menu graph leaves the BACK STACK — not merely the top: sign-in
+    // pushed over the Menu keeps it. A Menu opened another way afterwards (App Link, root
+    // Menu) opens Help at the top.
     val currentScreen by CurrentScreenTracker.state.collectAsStateWithLifecycle()
-    val pendingHelpScreenState = remember { mutableStateOf<String?>(null) }
+    val helpOriginState = rememberSaveable { mutableStateOf<String?>(null) }
+    // Recomputed per back-stack change only. Null while there is no back stack yet (first
+    // composition, also right after a recreation, before the NavHost restores it): unknown is
+    // not "closed", or the restored origin would be wiped before the stack comes back.
+    val menuOnBackStack: Boolean? =
+        remember(backStackEntry) {
+            backStackEntry?.let { runCatching { navController.getBackStackEntry(MENU_TAB_ROUTE) }.isSuccess }
+        }
+    LaunchedEffect(menuOnBackStack) {
+        if (menuOnBackStack == false) helpOriginState.value = null
+    }
 
-    fun openHelpForCurrentScreen() {
-        pendingHelpScreenState.value = currentScreen.effective?.takeIf { it != HelpScreenIds.HELP }.orEmpty()
+    fun openMenuFromKebab() {
+        helpOriginState.value = NavPermissions.helpOriginForKebab(currentScreen.effective)
         openMenu()
     }
 
@@ -419,22 +432,15 @@ fun SamarohApp(
                             // Badge > 0 or signed out → open the Sync-status screen (§4.5, ADR-089).
                             onOpenSyncStatus = { navController.navigate(SYNC_STATUS_ROUTE) },
                         )
-                        // Contextual help (ADR-108): opens Help at the current screen's
-                        // section; hidden while the Help screen itself is open.
-                        if (currentScreen.effective != HelpScreenIds.HELP) {
-                            ExplainableIcon(
-                                icon = Icons.AutoMirrored.Outlined.HelpOutline,
-                                explanationRes = R.string.menu_help_for_this_screen,
-                                onClick = ::openHelpForCurrentScreen,
-                            )
-                        }
                         // Menu kebab (ADR-087): right of the sync icon; pushes the Menu
-                        // graph over the current tab. Hidden while the Menu is open.
+                        // graph over the current tab. Hidden while the Menu is open. No
+                        // help icon here: Help is a Menu row that opens at the section of
+                        // the screen the kebab was tapped on (ADR-115).
                         if (NavPermissions.showsMenuKebab(hierarchyRoutes)) {
                             ExplainableIcon(
                                 icon = Icons.Filled.MoreVert,
                                 explanationRes = R.string.common_nav_menu,
-                                onClick = ::openMenu,
+                                onClick = ::openMenuFromKebab,
                             )
                         }
                     },
@@ -562,9 +568,9 @@ fun SamarohApp(
                             },
                             // Identity row "Sign in" while signed out (ADR-089).
                             onSignIn = ::openSignIn,
-                            // Contextual `?` + Help "Show me" for Menu screens (ADR-108).
-                            openHelp = pendingHelpScreenState,
-                            onHelpConsumed = { pendingHelpScreenState.value = null },
+                            // Help opens at the kebab's origin (ADR-115); Help "Show me" for
+                            // Menu screens (ADR-108).
+                            helpOrigin = helpOriginState,
                             helpTarget = helpTargetIdState,
                             onHelpTargetConsumed = consumeHelpTarget,
                         )

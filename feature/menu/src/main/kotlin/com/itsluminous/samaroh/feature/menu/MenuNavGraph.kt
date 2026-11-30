@@ -72,9 +72,10 @@ fun NavGraphBuilder.syncStatusGraph(
  * @param onBack pops the Menu back to the tab beneath it.
  * @param onSignIn the identity row's "Sign in" while the device has no session (ADR-089)
  *   — the app shell opens the sign-in step on top of the current screen, data intact.
- * @param openHelp the contextual `?` (ADR-108): open the Help screen scrolled to this guide
- *   screen id (blank = top). Consumed via [onHelpConsumed]. A [State] (ADR-099).
- * @param onHelpConsumed clears the pending Help request once the screen is pushed.
+ * @param helpOrigin the guide screen id of the screen the Menu was opened from (the shell
+ *   records it when the kebab is tapped, ADR-115), or null. The Menu's Help row and the Help
+ *   search result open the Help screen scrolled to that screen's section; null opens it at
+ *   the top. A [State] (ADR-099): it is read when Help is tapped.
  * @param helpTarget a Help "Show me" deep link this graph owns (the `menu/…` ids, ADR-108): the
  *   host lands on the matching nested screen over the Menu home. Consumed via
  *   [onHelpTargetConsumed]; ids outside [HelpDeepLinkIds.menu] are ignored here.
@@ -89,15 +90,14 @@ fun NavGraphBuilder.menuGraph(
     onSignedOut: () -> Unit = {},
     onOpenReportDetail: (String) -> Unit = {},
     onSignIn: () -> Unit = {},
-    openHelp: State<String?> = mutableStateOf(null),
-    onHelpConsumed: () -> Unit = {},
+    helpOrigin: State<String?> = mutableStateOf(null),
     helpTarget: State<String?> = mutableStateOf(null),
     onHelpTargetConsumed: () -> Unit = {},
 ) {
     composable(MENU_ROUTE) {
         val hasParent by canGoBack
         val settingsRequested by openSettings
-        val helpRequested by openHelp
+        val origin by helpOrigin
         val pendingHelpTarget by helpTarget
         MenuTabHost(
             onBack = if (hasParent) onBack else null,
@@ -107,8 +107,7 @@ fun NavGraphBuilder.menuGraph(
             onSignedOut = onSignedOut,
             onOpenReportDetail = onOpenReportDetail,
             onSignIn = onSignIn,
-            openHelp = helpRequested,
-            onHelpConsumed = onHelpConsumed,
+            helpOrigin = origin,
             helpTarget = pendingHelpTarget,
             onHelpTargetConsumed = onHelpTargetConsumed,
         )
@@ -152,9 +151,13 @@ internal fun routeForHelpTarget(deepLinkId: String): String? =
 /**
  * Nested route of a Menu-search screen target (ADR-075). Search results deep-link into
  * the nested graph with this mapping; kept exhaustive so a new target cannot compile
- * without a route (and tested for distinctness).
+ * without a route (and tested for distinctness). [helpOrigin] is the screen the Menu was
+ * opened from (ADR-115): Help opens at its section, or at the top when null.
  */
-internal fun routeFor(target: MenuScreenTarget): String =
+internal fun routeFor(
+    target: MenuScreenTarget,
+    helpOrigin: String? = null,
+): String =
     when (target) {
         MenuScreenTarget.SETTINGS -> MenuRoutes.SETTINGS
         MenuScreenTarget.LANGUAGE -> MenuRoutes.LANGUAGE
@@ -164,7 +167,7 @@ internal fun routeFor(target: MenuScreenTarget): String =
         MenuScreenTarget.EVENT_TYPES -> MenuRoutes.EVENT_TYPES
         MenuScreenTarget.MEMBERS -> MenuRoutes.MEMBERS
         MenuScreenTarget.ABOUT -> MenuRoutes.ABOUT
-        MenuScreenTarget.HELP -> MenuRoutes.help(null)
+        MenuScreenTarget.HELP -> MenuRoutes.help(helpOrigin)
     }
 
 /**
@@ -179,7 +182,7 @@ internal fun helpScreenIdFor(route: String?): String? =
         MenuRoutes.BUSINESS_PROFILE, MenuRoutes.EVENT_TYPES,
         -> HelpScreenIds.SETTINGS
         MenuRoutes.MEMBERS -> HelpScreenIds.MEMBERS
-        // The Help screen itself: reported so the shell hides the `?` while it is open.
+        // The Help screen itself: reported so the assistant context resolves the guide index.
         MenuRoutes.HELP -> HelpScreenIds.HELP
         else -> null
     }
@@ -193,8 +196,7 @@ private fun MenuTabHost(
     onSignedOut: () -> Unit,
     onOpenReportDetail: (String) -> Unit,
     onSignIn: () -> Unit,
-    openHelp: String?,
-    onHelpConsumed: () -> Unit,
+    helpOrigin: String?,
     helpTarget: String?,
     onHelpTargetConsumed: () -> Unit,
 ) {
@@ -204,13 +206,6 @@ private fun MenuTabHost(
         if (openSettings) {
             navController.navigate(MenuRoutes.SETTINGS) { launchSingleTop = true }
             onSettingsDeepLinkConsumed()
-        }
-    }
-    // Contextual help (ADR-108): push Help (scrolled to the requested screen) over Home.
-    LaunchedEffect(openHelp) {
-        if (openHelp != null) {
-            navController.navigate(MenuRoutes.help(openHelp)) { launchSingleTop = true }
-            onHelpConsumed()
         }
     }
     // Help "Show me" for a Menu screen (ADR-108): land on it over Home — so back returns
@@ -236,7 +231,7 @@ private fun MenuTabHost(
             MenuHomeScreen(
                 onBack = onBack,
                 onOpenMenuScreen = { target ->
-                    navController.navigate(routeFor(target)) { launchSingleTop = true }
+                    navController.navigate(routeFor(target, helpOrigin)) { launchSingleTop = true }
                 },
                 onOpenReport = { reportArg ->
                     if (reportArg == null) onOpenReports() else onOpenReportDetail(reportArg)

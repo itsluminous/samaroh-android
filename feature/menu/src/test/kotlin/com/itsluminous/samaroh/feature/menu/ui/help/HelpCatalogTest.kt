@@ -15,7 +15,8 @@ import java.io.File
 
 /**
  * Help screen logic (ADR-108): permission filtering (hide-not-grey), language-agnostic
- * search, list indexing for the `?` pre-scroll, and the Menu host's own route mappings.
+ * search, list indexing for the origin-screen pre-scroll (ADR-115), and the Menu host's own
+ * route mappings.
  */
 class HelpCatalogTest {
     private val guide: HelpGuide =

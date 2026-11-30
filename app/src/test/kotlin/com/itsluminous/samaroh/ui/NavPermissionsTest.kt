@@ -1,6 +1,7 @@
 package com.itsluminous.samaroh.ui
 
 import com.google.common.truth.Truth.assertThat
+import com.itsluminous.samaroh.core.data.navigation.HelpScreenIds
 import com.itsluminous.samaroh.core.model.BookingPermissions
 import com.itsluminous.samaroh.core.model.ExpensesPermissions
 import com.itsluminous.samaroh.core.model.FilesPermissions
@@ -214,5 +215,17 @@ class NavPermissionsTest {
         assertThat(NavPermissions.showsMenuKebab(listOf(MENU_ROUTE, MENU_TAB_ROUTE))).isFalse()
         assertThat(NavPermissions.showsMenuKebab(listOf(REPORTS_ROUTE, MENU_TAB_ROUTE))).isFalse()
         assertThat(NavPermissions.showsMenuKebab(listOf(SYNC_STATUS_ROUTE, MENU_TAB_ROUTE))).isFalse()
+    }
+
+    @Test
+    fun `the kebab records the screen on display as the Menu's Help origin (ADR-115)`() {
+        assertThat(NavPermissions.helpOriginForKebab(HelpScreenIds.BOOKING_CALENDAR)).isEqualTo(HelpScreenIds.BOOKING_CALENDAR)
+        // An open sheet with its own guide page is what the user is looking at.
+        assertThat(NavPermissions.helpOriginForKebab(HelpScreenIds.BOOKING_CARD)).isEqualTo(HelpScreenIds.BOOKING_CARD)
+        assertThat(NavPermissions.helpOriginForKebab(HelpScreenIds.FILES)).isEqualTo(HelpScreenIds.FILES)
+        // Nothing reported yet, a blank id, or the Help screen itself → Help opens at the top.
+        assertThat(NavPermissions.helpOriginForKebab(null)).isNull()
+        assertThat(NavPermissions.helpOriginForKebab("")).isNull()
+        assertThat(NavPermissions.helpOriginForKebab(HelpScreenIds.HELP)).isNull()
     }
 }
