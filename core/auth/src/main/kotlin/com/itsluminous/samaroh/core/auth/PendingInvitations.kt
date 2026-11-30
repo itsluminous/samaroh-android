@@ -69,6 +69,7 @@ class PendingInvitations
         /** Reads the server and returns the account's own pending invitations. */
         suspend fun load(): InvitationsLoad {
             val snapshot = membershipRefresher.readMemberships() ?: return InvitationsLoad.Unavailable
+            repairJoinedBusinesses(snapshot.memberships)
             val read = snapshot.businesses.associateBy { it.id }
             return InvitationsLoad.Loaded(own(snapshot.memberships) { id -> read[id] ?: localBusiness(id) })
         }
@@ -78,6 +79,22 @@ class PendingInvitations
          * [MembershipRefresher.refresh] just read and stored. Empty when signed out.
          */
         suspend fun ownPending(memberships: List<BusinessMember>): List<PendingInvitation> = own(memberships, ::localBusiness)
+
+        /**
+         * A membership activated while its business row could not be stored (the network
+         * dropped after the activation) would stay unusable: the sync engine pulls businesses
+         * by `updated_at`, which an activation does not change. Every read stores any such
+         * missing business row (insert-only), so the joined business appears on the next open.
+         */
+        private suspend fun repairJoinedBusinesses(memberships: List<BusinessMember>) {
+            val session = sessionHolder.session.first() ?: return
+            memberships
+                .filter { it.userId == session.userId && it.status == MemberStatus.ACTIVE && it.deletedAt == null }
+                .map { it.businessId }
+                .distinct()
+                .filter { businessRepository.business(it) == null }
+                .forEach { membershipRefresher.pullBusinessIfMissing(it) }
+        }
 
         private suspend fun localBusiness(id: String): BusinessSummary? =
             businessRepository.business(id)?.let { BusinessSummary(it.id, it.name, deleted = it.deletedAt != null) }
@@ -115,7 +132,7 @@ class PendingInvitations
          * asks for a sync (the business's data), and waits until it is usable. Nothing is
          * selected here: the caller selects [InvitationAccept.Accepted.businessId] afterwards.
          * Activated but not usable in time (the business row could not be stored): Failed —
-         * the invitation is no longer pending, and the business appears after the next sync.
+         * the invitation is no longer pending, and the next [load] stores the business row.
          */
         suspend fun accept(memberId: String): InvitationAccept {
             val current = load() as? InvitationsLoad.Loaded ?: return InvitationAccept.Failed

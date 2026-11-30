@@ -74,7 +74,9 @@ class BusinessInvitationsViewModelTest {
                     },
                 syncScheduler =
                     object : SyncScheduler {
-                        override fun requestImmediateSync() {
+                        override fun requestImmediateSync() = error("a kept run would drop the joined business's data")
+
+                        override fun requestSyncOnLocalChange() {
                             syncRequests++
                         }
 
@@ -249,6 +251,7 @@ class BusinessInvitationsViewModelTest {
         var activateResult = true
         var onActivate: () -> Unit = {}
         val activated = mutableListOf<String>()
+        var beforeActivate: suspend () -> Unit = {}
 
         override suspend fun refresh(): MembershipRefreshResult = error("the switcher must never replace local rows")
 
@@ -256,8 +259,6 @@ class BusinessInvitationsViewModelTest {
             (result as? MembershipRefreshResult.Refreshed)?.let { MembershipSnapshot(it.memberships, emptyList()) }
 
         override suspend fun pullBusinessIfMissing(businessId: String): Boolean = true
-
-        var beforeActivate: suspend () -> Unit = {}
 
         override suspend fun activateInvite(memberId: String): Boolean {
             beforeActivate()

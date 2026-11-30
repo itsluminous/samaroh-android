@@ -5541,7 +5541,10 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    sync may still be running from before the activation, and `requestImmediateSync` keeps
    it), and waits (5 s) until it is in the usable set; it selects nothing. Activated but not
    usable in time (the business row could not be stored): no selection; the invitation is no
-   longer pending, so the step continues as Not now and the business appears after a sync. The switcher then switches
+   longer pending, so the step continues as Not now. The sync engine would never bring that
+   row (it pulls businesses by `updated_at`, which an activation does not change), so every
+   `load()` stores the missing business of the caller's own ACTIVE memberships (insert-only):
+   it appears on the next switcher open. The switcher then switches
    through `MainViewModel.switchBusiness` (ADR-116: `select()` refuses a non-usable
    business); onboarding calls `select()` and finishes only when it returns true. A failure
    marks the row with `onboarding.join.accept_failed` and re-reads (offline keeps the row).
@@ -5561,7 +5564,8 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    keeps the existing join step.
 
 **Tests.** Feature, not a defect: no red-first test. Unit: `SupabaseMembershipRefresherReadTest`
-(read writes nothing; a local business row is never replaced), `PendingInvitationsTest` (own
+(the real class without a server: the read writes nothing; a local business row is never
+replaced; no server HTTP mock, which would need a new test dependency), `PendingInvitationsTest` (own
 rows only incl. an owner's view of others', untrimmed email, claimed by another; usable,
 removed, blank email; offline/signed-out/unconfigured unavailable; accept activates then
 reports; another person's id never activated; failures), `OnboardingViewModelTest`

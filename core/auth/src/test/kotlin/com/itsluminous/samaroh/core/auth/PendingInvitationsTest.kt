@@ -29,6 +29,7 @@ class PendingInvitationsTest {
     private val businesses = mutableMapOf<String, Business>()
     private val refresher = ScriptedRefresher()
     private var syncRequests = 0
+    private var immediateRequests = 0
 
     private val invitations =
         PendingInvitations(
@@ -64,6 +65,10 @@ class PendingInvitationsTest {
             syncScheduler =
                 object : SyncScheduler {
                     override fun requestImmediateSync() {
+                        immediateRequests++
+                    }
+
+                    override fun requestSyncOnLocalChange() {
                         syncRequests++
                     }
 
@@ -169,7 +174,9 @@ class PendingInvitationsTest {
             assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Accepted("b1"))
             assertThat(refresher.activated).containsExactly("m1")
             assertThat(refresher.pulled).containsExactly("b1")
+            // A NEW run (the sign-in run may still be going; an immediate request would be kept).
             assertThat(syncRequests).isEqualTo(1)
+            assertThat(immediateRequests).isEqualTo(0)
             // Read-only: nothing local was replaced (M1).
             assertThat(refresher.refreshes).isEqualTo(0)
         }
@@ -212,6 +219,24 @@ class PendingInvitationsTest {
             // Activated, but the business never becomes usable on this device.
             assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Failed)
             assertThat(refresher.activated).containsExactly("m1", "m1")
+        }
+
+    @Test
+    fun `a read stores the missing business of an own active membership, insert-only`() =
+        runTest {
+            businesses["b-have"] = business("b-have")
+            refresher.result =
+                MembershipRefreshResult.Refreshed(
+                    listOf(
+                        row("joined", "b-missing", userId = me.userId, status = MemberStatus.ACTIVE),
+                        row("joined-2", "b-have", userId = me.userId, status = MemberStatus.ACTIVE),
+                        row("other", "b-other", email = "sita@example.com", userId = "sita-uid", status = MemberStatus.ACTIVE),
+                    ),
+                )
+
+            invitations.load()
+
+            assertThat(refresher.pulled).containsExactly("b-missing")
         }
 
     private class ScriptedRefresher : MembershipRefresher {
