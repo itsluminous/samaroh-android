@@ -5185,3 +5185,31 @@ records FIRED, stale fire swallowed, snooze re-fires once and drops after start)
 `PreEventReminderEn/HiTest`: timed booking → pass arms → the REAL alarm rings (exact app-op
 granted via `appops`) → notification text "Starts at {time}" in the run's locale → tap opens
 the card → key ACKED; an un-timed booking gets no key. Release v0.26.0.
+
+## ADR-112 — No bottom bar with a single visible module (2026-11-30)
+
+**Status:** accepted (owner requirement, kupraki verbatim: "If someone has just one tab
+access, then no point in showing just one tab icon in bottom toolbar or in web no point in
+showing the left pane. Remove in such cases."). Contract: shared `docs/files-tab-design.md`
+D15 / §6 "Navigation", amended 2026-11-30 (shared `b59a379`); web follows in its
+`docs/decisions.md` entry of the same date. No schema, permission-shape, repository or
+string-key change.
+
+**Decision.** `NavPermissions.showsBottomBar` is true only with at least
+`NavPermissions.MIN_BAR_TABS` (2) visible module tabs. Zero tabs (start on the Menu) keep
+their behaviour; one tab now also gets no bar. The shell still starts on that module
+(`startDestination` unchanged), the title-bar Menu kebab (ADR-087) stays the only nav, and
+the Menu home keeps its back arrow (the Menu is pushed over the tab, so `menuHasParent` is
+true) — system back also returns. The list is reactive: a sync that drops a member to one
+module removes the bar live; regaining a second module restores it.
+
+**No gap.** The bar moved into `app/ui/ShellBottomBar.kt` (`ShellBottomBar`, the Scaffold
+`bottomBar` slot), which emits nothing when the bar is hidden. An empty slot makes the
+Scaffold's content padding fall back to the system navigation-bar inset alone, exactly the
+zero-module state since ADR-087, and the shell's `consumeWindowInsets(padding)` IME fix
+(pinned save rows) is unaffected.
+
+**Tests.** `NavPermissionsTest` (each module alone: no bar, starts on it, kebab shown;
+2+ keep the bar), `ShellBottomBarTest` (Robolectric Compose: one/zero tabs render no bar and
+0 dp bottom content padding; two/five tabs render the bar with padding; live shrink to one
+removes it; hi and hi-Latn labels).

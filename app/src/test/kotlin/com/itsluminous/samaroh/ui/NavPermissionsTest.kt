@@ -55,7 +55,7 @@ class NavPermissionsTest {
     }
 
     @Test
-    fun `files view alone surfaces exactly the files tab`() {
+    fun `files view alone surfaces exactly the files tab but no bar (ADR-112)`() {
         val tabs =
             NavPermissions.visibleTabRoutes(
                 isOwner = false,
@@ -63,7 +63,34 @@ class NavPermissionsTest {
             )
         assertThat(tabs).containsExactly(FILES_ROUTE)
         assertThat(NavPermissions.startDestination(tabs)).isEqualTo(FILES_ROUTE)
-        assertThat(NavPermissions.showsBottomBar(tabs)).isTrue()
+        assertThat(NavPermissions.showsBottomBar(tabs)).isFalse()
+    }
+
+    @Test
+    fun `any single visible module hides the bar, starts on it and keeps the menu kebab (ADR-112)`() {
+        val singles =
+            mapOf(
+                BOOKING_ROUTE to MemberPermissions(booking = BookingPermissions(view = true)),
+                EXPENSES_ROUTE to MemberPermissions(expenses = ExpensesPermissions(view = true)),
+                INVENTORY_ROUTE to MemberPermissions(inventory = InventoryPermissions(view = true)),
+                NOTES_ROUTE to MemberPermissions(notes = NotesPermissions(view = true)),
+                FILES_ROUTE to MemberPermissions(files = FilesPermissions(view = true)),
+            )
+        for ((route, permissions) in singles) {
+            val tabs = NavPermissions.visibleTabRoutes(isOwner = false, permissions = permissions)
+            assertThat(tabs).containsExactly(route)
+            assertThat(NavPermissions.showsBottomBar(tabs)).isFalse()
+            assertThat(NavPermissions.startDestination(tabs)).isEqualTo(route)
+            // The Menu stays reachable from the module: the kebab shows outside the Menu graph.
+            assertThat(NavPermissions.showsMenuKebab(listOf(route))).isTrue()
+        }
+    }
+
+    @Test
+    fun `two or more visible modules keep the bar`() {
+        assertThat(NavPermissions.showsBottomBar(listOf(BOOKING_ROUTE, FILES_ROUTE))).isTrue()
+        assertThat(NavPermissions.showsBottomBar(NavPermissions.allTabRoutes)).isTrue()
+        assertThat(NavPermissions.MIN_BAR_TABS).isEqualTo(2)
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.itsluminous.samaroh.ui
 
-import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -18,15 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Badge
@@ -36,8 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -99,7 +90,6 @@ import com.itsluminous.samaroh.feature.menu.MENU_ROUTE
 import com.itsluminous.samaroh.feature.menu.SYNC_STATUS_ROUTE
 import com.itsluminous.samaroh.feature.menu.menuGraph
 import com.itsluminous.samaroh.feature.menu.syncStatusGraph
-import com.itsluminous.samaroh.feature.notes.NOTES_ROUTE
 import com.itsluminous.samaroh.feature.notes.notesGraph
 import com.itsluminous.samaroh.feature.onboarding.ONBOARDING_ROUTE
 import com.itsluminous.samaroh.feature.onboarding.ONBOARDING_SIGN_IN_ROUTE
@@ -109,25 +99,6 @@ import com.itsluminous.samaroh.feature.reports.reportsRoute
 import com.itsluminous.samaroh.share.ShareBlocked
 import com.itsluminous.samaroh.share.ShareChooserDialog
 import dagger.hilt.android.EntryPointAccessors
-
-/** The module tabs (§0, ADR-085/087). Labels are catalog keys; icons are decorative duplicates of the label. */
-private data class TopLevelDestination(
-    val route: String,
-    @StringRes val labelRes: Int,
-    val icon: ImageVector,
-)
-
-private val topLevelDestinations =
-    listOf(
-        TopLevelDestination(BOOKING_ROUTE, R.string.common_nav_booking, Icons.Filled.CalendarMonth),
-        TopLevelDestination(EXPENSES_ROUTE, R.string.common_nav_expenses, Icons.Filled.AccountBalanceWallet),
-        TopLevelDestination(INVENTORY_ROUTE, R.string.common_nav_inventory, Icons.Filled.Inventory2),
-        // NOTES tab (ADR-077): hidden without notes.view like every module tab.
-        TopLevelDestination(NOTES_ROUTE, R.string.notes_nav_tab, Icons.AutoMirrored.Filled.StickyNote2),
-        // FILES tab (ADR-085/087): fifth module — takes the bar slot the Menu used to
-        // hold; the Menu itself lives behind the title-bar kebab now.
-        TopLevelDestination(FILES_ROUTE, R.string.files_nav_tab, Icons.Filled.Folder),
-    )
 
 /**
  * App shell (Wave-1 integration): first launch routes to onboarding (§4.0) until the
@@ -469,24 +440,16 @@ fun SamarohApp(
         },
         bottomBar = {
             // §3 tab-level gate: only the member's visible module tabs render (hidden,
-            // not greyed); the list recomputes live when sync changes permissions. No
-            // visible module → no bar (the Menu is behind the kebab, ADR-087).
-            if (!inOnboarding && NavPermissions.showsBottomBar(visibleTabs)) {
-                NavigationBar {
-                    topLevelDestinations.filter { it.route in visibleTabs }.forEach { destination ->
-                        val label = stringResource(destination.labelRes)
-                        NavigationBarItem(
-                            // Hierarchy-based selection (ADR-042): the tab highlights on
-                            // every destination nested under it, not just its own route;
-                            // inside the Menu graph nothing is selected.
-                            selected = currentTab == destination.route,
-                            // From inside the Menu the tap pops it first (ADR-087/108).
-                            onClick = { navigateToTab(destination.route) },
-                            icon = { Icon(destination.icon, contentDescription = label) },
-                            label = { Text(label) },
-                        )
-                    }
-                }
+            // not greyed); the list recomputes live when sync changes permissions. Fewer
+            // than two visible modules → no bar (ADR-087, ADR-112): the Menu is behind
+            // the kebab, and a one-tab bar is noise.
+            if (!inOnboarding) {
+                ShellBottomBar(
+                    visibleTabs = visibleTabs,
+                    currentTab = currentTab,
+                    // From inside the Menu the tap pops it first (ADR-087/108).
+                    onTabClick = { route -> navigateToTab(route) },
+                )
             }
         },
     ) { padding ->

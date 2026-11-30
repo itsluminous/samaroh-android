@@ -25,7 +25,9 @@ const val MENU_TAB_ROUTE = "menu_tab"
  * Files — five at most, exactly Material 3's bar cap, so nothing overflows any more.
  * The Menu lives behind the title-bar kebab (right of the sync icon) and is reachable
  * by every member, permissions or not; with NO visible module the shell starts there
- * and renders no bar at all.
+ * and renders no bar at all. With exactly ONE visible module there is no bar either
+ * (ADR-112, owner feedback 2026-11-30: a one-tab bar is noise) — the shell starts on
+ * that module and the kebab is the only nav; the Menu home's back arrow returns to it.
  */
 object NavPermissions {
     /** Every module tab in canonical bottom-bar order. */
@@ -33,6 +35,9 @@ object NavPermissions {
 
     /** Every bottom-bar tab (alias of [moduleRoutes] — the Menu is not a tab, ADR-087). */
     val allTabRoutes: List<String> = moduleRoutes
+
+    /** Fewest visible tabs for the bottom bar to render (ADR-112): one tab is no choice. */
+    const val MIN_BAR_TABS = 2
 
     /**
      * The module tabs visible to a member with [permissions]; owners see everything.
@@ -54,8 +59,11 @@ object NavPermissions {
     /** The first visible tab, or the Menu graph when the member can view no module. */
     fun startDestination(visibleTabs: List<String>): String = visibleTabs.firstOrNull() ?: MENU_TAB_ROUTE
 
-    /** Whether the bottom bar renders at all: only when there is at least one tab. */
-    fun showsBottomBar(visibleTabs: List<String>): Boolean = visibleTabs.isNotEmpty()
+    /**
+     * Whether the bottom bar renders at all: only with at least [MIN_BAR_TABS] tabs. Zero
+     * tabs (start on the Menu) and one tab (start on that module, ADR-112) get no bar.
+     */
+    fun showsBottomBar(visibleTabs: List<String>): Boolean = visibleTabs.size >= MIN_BAR_TABS
 
     /**
      * Whether the title-bar kebab (opens the Menu) renders for a destination whose

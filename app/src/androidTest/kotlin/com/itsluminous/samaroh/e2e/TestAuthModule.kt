@@ -5,6 +5,7 @@ import com.itsluminous.samaroh.core.auth.AuthRepository
 import com.itsluminous.samaroh.core.auth.DefaultPermissionGuard
 import com.itsluminous.samaroh.core.auth.MembershipRefresher
 import com.itsluminous.samaroh.core.auth.PermissionGuard
+import com.itsluminous.samaroh.core.auth.Session
 import com.itsluminous.samaroh.core.auth.SessionActiveBusinessProvider
 import com.itsluminous.samaroh.core.auth.SessionCurrentUserProvider
 import com.itsluminous.samaroh.core.auth.SessionHolder
@@ -20,6 +21,10 @@ import dagger.Provides
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.testing.TestInstallIn
 import io.github.jan.supabase.SupabaseClient
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
@@ -34,7 +39,12 @@ import javax.inject.Singleton
 @Module
 @TestInstallIn(components = [SingletonComponent::class], replaces = [AuthModule::class])
 abstract class TestAuthModule {
-    @Binds abstract fun bindSessionHolder(impl: SupabaseAuthManager): SessionHolder
+    /**
+     * Same session as production ([SupabaseAuthManager], always signed out with the null
+     * client) unless a test sets [TestSessionHolder.override] — the only way the suite can
+     * act as a NON-owner member (ADR-112 single-module shell).
+     */
+    @Binds abstract fun bindSessionHolder(impl: TestSessionHolder): SessionHolder
 
     @Binds abstract fun bindAuthRepository(impl: SupabaseAuthManager): AuthRepository
 
@@ -65,3 +75,25 @@ abstract class TestAuthModule {
         fun provideSupabaseClient(): SupabaseClient? = null
     }
 }
+
+/**
+ * Test [SessionHolder]: emits the production [SupabaseAuthManager] session (null in this
+ * hermetic suite) unless [override] holds a session. A fresh instance per test (Hilt builds
+ * a new SingletonComponent per test), so an override never leaks into the next test.
+ */
+@Singleton
+class TestSessionHolder
+    @Inject
+    constructor(
+        private val real: SupabaseAuthManager,
+    ) : SessionHolder {
+        /** Session to report instead of the real one; null = behave exactly like production. */
+        val override = MutableStateFlow<Session?>(null)
+
+        override val session: Flow<Session?> = combine(real.session, override) { actual, forced -> forced ?: actual }
+
+        override suspend fun signOut() {
+            override.value = null
+            real.signOut()
+        }
+    }
