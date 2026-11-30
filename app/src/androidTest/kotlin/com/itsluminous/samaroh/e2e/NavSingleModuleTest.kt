@@ -156,7 +156,8 @@ abstract class NavRootMenuGainsModuleTest(
         runBlocking { memberRepository.saveMember(member(MemberPermissions(booking = BookingPermissions(view = true)))) }
         waitForContentDescription(string(R.string.common_action_close)).tap()
 
-        waitForText(string(R.string.booking_calendar_today))
+        // The Booking calendar is open (its month navigation is on screen).
+        waitForContentDescription(string(R.string.booking_calendar_prev_month))
         waitForContentDescription(string(R.string.common_nav_menu))
         assertThat(compose.onAllNodesWithText(string(R.string.common_nav_booking), useUnmergedTree = true).fetchSemanticsNodes()).isEmpty()
     }
