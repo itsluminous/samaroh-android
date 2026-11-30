@@ -5,12 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.itsluminous.samaroh.core.data.color.BookingColorCatalog
 import com.itsluminous.samaroh.core.data.repository.BookingRepository
-import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.repository.EventTypeRepository
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
 import com.itsluminous.samaroh.core.model.Booking
 import com.itsluminous.samaroh.core.model.BookingPayment
 import com.itsluminous.samaroh.core.model.BookingSource
 import com.itsluminous.samaroh.core.model.BookingStatus
+import com.itsluminous.samaroh.core.model.Business
 import com.itsluminous.samaroh.core.model.EventType
 import com.itsluminous.samaroh.core.model.EventTypeKinds
 import com.itsluminous.samaroh.core.model.PaymentMethod
@@ -195,7 +197,10 @@ class BookingFormViewModel
     constructor(
         savedStateHandle: SavedStateHandle,
         private val bookingRepository: BookingRepository,
-        private val businessRepository: BusinessRepository,
+        /** The one active-business source every tab shares (ADR-113) — new bookings go here. */
+        private val activeBusinessProvider: ActiveBusinessProvider,
+        /** Resolves an EDITED booking's own business, only when usable (ADR-113). */
+        private val businessSelector: ActiveBusinessSelector,
         private val actorProvider: BookingActorProvider,
         private val eventTypeRepository: EventTypeRepository,
         /** Booking colour palette (ADR-030), exposed for the form's picker row. */
@@ -221,6 +226,13 @@ class BookingFormViewModel
         private var actor: BookingActor? = null
         private var editing: Booking? = null
 
+        /**
+         * The business this form writes to (ADR-113), fixed when it opens: the edited
+         * booking's own business, else the active business. A switch while the form is
+         * open never moves a booking into another business.
+         */
+        private var formBusiness: Business? = null
+
         init {
             // Optional-field visibility (ADR-020): live so a Settings change mid-session applies.
             viewModelScope.launch {
@@ -229,10 +241,19 @@ class BookingFormViewModel
                 }
             }
             viewModelScope.launch {
-                val business = businessRepository.businesses().first().firstOrNull { it.deletedAt == null }
-                actor = business?.let { actorProvider.actorFor(it) }
                 val existing = editBookingId?.let { bookingRepository.booking(it) }
                 editing = existing
+                val business =
+                    if (existing != null) {
+                        businessSelector.usableBusinesses
+                            .first()
+                            .firstOrNull { it.business.id == existing.businessId }
+                            ?.business
+                    } else {
+                        activeBusinessProvider.activeBusiness.first()
+                    }
+                formBusiness = business
+                actor = business?.let { actorProvider.actorFor(it) }
                 // Live presets (ADR-032): the FIRST emission also initializes the
                 // selection; later emissions (a preset added/renamed mid-session) only
                 // refresh the list — the current selection snapshot stays.
@@ -385,7 +406,11 @@ class BookingFormViewModel
             overrideBlocks: Boolean,
         ) {
             val form = _state.value
-            val business = businessRepository.businesses().first().firstOrNull { it.deletedAt == null } ?: return
+            // An edit route writes only to the edited booking's own USABLE business, bound by
+            // init (ADR-113): before init finishes, or when that business is not usable, the
+            // save is refused rather than falling back to the active business.
+            if (editBookingId != null && (editing == null || formBusiness == null)) return
+            val business = formBusiness ?: activeBusinessProvider.activeBusiness.first()?.also { formBusiness = it } ?: return
             val currentActor = actor ?: actorProvider.actorFor(business).also { actor = it }
 
             if (form.customerName.isBlank()) {

@@ -9,6 +9,9 @@ import com.itsluminous.samaroh.core.data.repository.EventTypeRepository
 import com.itsluminous.samaroh.core.data.repository.ExpensesRepository
 import com.itsluminous.samaroh.core.data.repository.MemberRepository
 import com.itsluminous.samaroh.core.data.repository.PartyWithNetBalance
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
+import com.itsluminous.samaroh.core.data.session.BusinessChoice
 import com.itsluminous.samaroh.core.data.session.CurrentUserProvider
 import com.itsluminous.samaroh.core.model.Booking
 import com.itsluminous.samaroh.core.model.BookingPayment
@@ -243,6 +246,31 @@ class FakeBusinessRepository(
     override fun settings(businessId: String): Flow<BusinessSettings?> = MutableStateFlow(null)
 
     override suspend fun saveSettings(settings: BusinessSettings) = Unit
+}
+
+/** The session's active business (ADR-113); tests flip [active] to simulate a switch. */
+class FakeActiveBusinessProvider(
+    initial: Business?,
+) : ActiveBusinessProvider {
+    val active = MutableStateFlow(initial)
+
+    override val activeBusiness: Flow<Business?> = active
+}
+
+/** The usable set (ADR-113); [select] only tracks the last id. */
+class FakeActiveBusinessSelector(
+    initial: List<Business>,
+) : ActiveBusinessSelector {
+    val usable = MutableStateFlow(initial.map { BusinessChoice(it, isOwner = true) })
+    var selected: String? = null
+
+    override val usableBusinesses: Flow<List<BusinessChoice>> = usable
+
+    override suspend fun select(businessId: String): Boolean {
+        if (usable.value.none { it.business.id == businessId }) return false
+        selected = businessId
+        return true
+    }
 }
 
 class FakeMemberRepository(

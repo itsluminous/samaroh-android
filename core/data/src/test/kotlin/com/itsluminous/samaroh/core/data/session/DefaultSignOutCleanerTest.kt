@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.itsluminous.samaroh.core.data.settings.DataStoreActiveBusinessSelectionStore
 import com.itsluminous.samaroh.core.database.entity.BusinessEntity
 import com.itsluminous.samaroh.core.database.entity.OutboxEntity
 import com.itsluminous.samaroh.core.testing.Fixtures
@@ -93,5 +94,19 @@ class DefaultSignOutCleanerTest {
             // Device-level preferences survive — they carry no user data (ADR-040).
             assertThat(prefs[themeKey]).isEqualTo("dark")
             assertThat(contributedStore.clearCalls).isEqualTo(1)
+        }
+
+    @Test
+    fun `clearAll wipes the remembered active business (ADR-113)`() =
+        runTest {
+            val selection = DataStoreActiveBusinessSelectionStore(settings)
+            val cleanerWithSelection = DefaultSignOutCleaner(database, settings, setOf(contributedStore, selection))
+            selection.setSelectedBusinessId("b-2")
+            settings.edit { it[themeKey] = "dark" }
+
+            cleanerWithSelection.clearAll()
+
+            assertThat(selection.selectedBusinessId.first()).isNull()
+            assertThat(settings.data.first()[themeKey]).isEqualTo("dark")
         }
 }

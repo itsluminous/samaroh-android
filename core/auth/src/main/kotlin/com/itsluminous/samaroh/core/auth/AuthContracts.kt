@@ -19,6 +19,14 @@ interface SessionHolder {
     /** Emits the current session, or null when signed out. */
     val session: Flow<Session?>
 
+    /**
+     * Who this device's data belongs to (ADR-113): the live [session], else the account last
+     * signed in on this device while its session is still loading at start-up or was lost
+     * (ADR-089), else null (no account: device-local owner mode). Never waits on network.
+     * The marker identity carries no email. Defaults to [session].
+     */
+    val accountIdentity: Flow<Session?> get() = session
+
     suspend fun signOut()
 }
 

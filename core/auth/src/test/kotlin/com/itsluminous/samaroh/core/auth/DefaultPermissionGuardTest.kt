@@ -207,6 +207,21 @@ class DefaultPermissionGuardTest {
                 assertThat(awaitItem()).isEqualTo(MemberPermissions())
             }
         }
+
+    @Test
+    fun `an active row claimed by another user never matches by email (ADR-113)`() =
+        runTest {
+            sessionFlow.value = staffSession
+            businessesFlow.value = listOf(business())
+            membersFlow.value =
+                listOf(
+                    member(staffSession, MemberStatus.ACTIVE, permissions = PermissionMatrix.fullAccess()).copy(userId = "someone-else"),
+                )
+
+            guard.permissions(bizId).test {
+                assertThat(awaitItem()).isEqualTo(MemberPermissions())
+            }
+        }
 }
 
 private class FakeSessionHolder(

@@ -13,6 +13,7 @@ import com.itsluminous.samaroh.core.auth.SupabaseAuthManager
 import com.itsluminous.samaroh.core.auth.SupabaseMembershipRefresher
 import com.itsluminous.samaroh.core.auth.di.AuthModule
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
 import com.itsluminous.samaroh.core.data.session.CurrentUserProvider
 import com.itsluminous.samaroh.core.data.sync.SyncAuthGate
 import dagger.Binds
@@ -61,6 +62,9 @@ abstract class TestAuthModule {
     @Binds abstract fun bindMembershipRefresher(impl: SupabaseMembershipRefresher): MembershipRefresher
 
     @Binds abstract fun bindActiveBusinessProvider(impl: SessionActiveBusinessProvider): ActiveBusinessProvider
+
+    /** Mirrors production (ADR-113): selector and provider are the same singleton. */
+    @Binds abstract fun bindActiveBusinessSelector(impl: SessionActiveBusinessProvider): ActiveBusinessSelector
 
     @Binds abstract fun bindCurrentUserProvider(impl: SessionCurrentUserProvider): CurrentUserProvider
 

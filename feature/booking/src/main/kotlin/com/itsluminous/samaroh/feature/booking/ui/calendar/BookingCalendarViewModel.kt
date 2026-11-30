@@ -7,10 +7,10 @@ import com.itsluminous.samaroh.core.data.invoice.InvoiceGenerator
 import com.itsluminous.samaroh.core.data.navigation.BookingExpenseDraft
 import com.itsluminous.samaroh.core.data.navigation.BookingExpenseDraftHolder
 import com.itsluminous.samaroh.core.data.repository.BookingRepository
-import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.repository.EventTypeRepository
 import com.itsluminous.samaroh.core.data.repository.ExpensesRepository
 import com.itsluminous.samaroh.core.data.repository.MemberRepository
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
 import com.itsluminous.samaroh.core.model.Booking
 import com.itsluminous.samaroh.core.model.BookingPayment
 import com.itsluminous.samaroh.core.model.BookingStatus
@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -175,7 +176,8 @@ class BookingCalendarViewModel
     @Inject
     constructor(
         private val bookingRepository: BookingRepository,
-        businessRepository: BusinessRepository,
+        /** The one active-business source every tab shares (ADR-113). */
+        activeBusinessProvider: ActiveBusinessProvider,
         private val memberRepository: MemberRepository,
         private val actorProvider: BookingActorProvider,
         private val invoiceGenerator: InvoiceGenerator,
@@ -226,8 +228,19 @@ class BookingCalendarViewModel
         private val events = Channel<BookingEvent>(Channel.BUFFERED)
         val eventFlow: Flow<BookingEvent> = events.receiveAsFlow()
 
+        /**
+         * ONE shared subscription of the active business (ADR-113) for every derived flow and
+         * `first()` below. It does not make the downstream combines atomic: right after the
+         * active business changes, uiState can briefly pair the new business with the old
+         * month data — the switcher (ADR-113 step 5) resets this screen on a switch.
+         */
         private val businessFlow: Flow<Business?> =
-            businessRepository.businesses().map { list -> list.firstOrNull { it.deletedAt == null } }
+            activeBusinessProvider.activeBusiness.shareIn(
+                viewModelScope,
+                // replayExpiration 0: a stopped share never serves a stale business to first().
+                SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0),
+                replay = 1,
+            )
 
         private val actorFlow: Flow<BookingActor?> =
             businessFlow.map { business -> business?.let { actorProvider.actorFor(it) } }

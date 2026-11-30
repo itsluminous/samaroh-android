@@ -9,7 +9,7 @@ import java.time.LocalDate
  *
  * - [Landing.Calendar]: show the Booking tab as it is, no card, nothing sensitive. Used
  *   when the booking is unknown locally, belongs to a business other than the active one
- *   (v1 is single-business — there is no selection to switch, ADR-017), or the viewer
+ *   (the active business is resolved per ADR-113; select-then-open arrives with the switcher), or the viewer
  *   lacks `booking.view` for it.
  * - [Landing.Date]: the booking was DELETED since the reminder fired (tombstoned row) —
  *   land on its start date (month / agenda) with no card.

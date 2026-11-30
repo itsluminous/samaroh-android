@@ -335,7 +335,7 @@ routing.
 
 ## ADR-017 — `ActiveBusinessProvider` / `CurrentUserProvider` session contract (2026-08-25, integration)
 
-**Status:** accepted.
+**Status:** accepted; the "first live local business" rule is superseded by ADR-113.
 
 Every Wave-1 feature carried its own "which business / which user" assumption (booking's
 owner-mode actor provider, expenses' fixture-id defaults, inventory's and menu's
@@ -5223,3 +5223,88 @@ Menu → back arrow returns; member session dropped → five-tab bar back live; 
 live on the root Menu: the back arrow opens the module). `app/src/androidTest` binds a
 `TestSessionHolder` (production session unless a test overrides it) so the suite can act as
 a non-owner member.
+
+## ADR-113 — Active business = remembered choice within the usable set; Booking reads the provider (2026-11-30)
+
+**Status:** accepted (kupraki's multi-business feature, step 4 of 5: groundwork, no visible
+UI change). Supersedes ADR-017's "first live local business" rule. Additive contract
+extensions only; no `core:model`/`core:database` change, no Room schema bump, no migration.
+
+**Context.** One account can own or belong to several businesses (the schema has no
+per-user uniqueness), and Room already holds all of them: the pull loops every local
+business, sync cursors are keyed `(business_id, table)`, and outbox payloads carry
+`business_id`. But `SessionActiveBusinessProvider` picked the first live business BY NAME,
+and Booking bypassed it (`BookingFormViewModel`, `BookingCalendarViewModel` read
+`businesses().first()` directly). A pending invite also makes its business row visible
+(shared migration 004), so the app could show or write a business the user cannot use, and
+Booking could write to a different business than the other tabs showed.
+
+**Decision.**
+1. **Usable set** (`ActiveBusinessSelector.usableBusinesses`, new interface in
+   `core:data/session`, ADDITIVE; `ActiveBusinessProvider` unchanged). It is computed for
+   `SessionHolder.accountIdentity` (new member, default `session`): the live session, else
+   the account last signed in on this device (`auth_last_signed_in_user_id`, ADR-089) while
+   its session loads at start-up or after it was lost, else no account. With an account: a
+   live business it owns (`owner_user_id`) or holds an ACTIVE membership in. Pending and
+   revoked are excluded. The own row is matched by user id, else by an UNCLAIMED INVITED row
+   (`user_id` null) addressed to a non-blank email — the RLS rule (002/004: an active
+   member always has `user_id = auth.uid()`). The same `memberFor` now backs
+   `DefaultPermissionGuard`, so a row claimed by another user never matches by email in
+   either. With no account (device-local owner mode, ADR-017 default kept): every live
+   local business except invite-only ones (member rows present, none ACTIVE);
+   `BusinessChoice.isOwner` is then true.
+2. **Default order**: owned first, then name case-insensitive (`Locale.ROOT`), then id.
+3. **Active business**: the remembered id when it is in the usable set, else the first of
+   the usable set. A remembered id that is no longer usable (revoked, tombstoned, unknown,
+   pending) is ignored, never honored; it is not rewritten, so it applies again if the
+   business becomes usable again on this device before sign-out. When the usable set is
+   EMPTY but live local businesses exist (every membership pending/revoked, or a business
+   created signed out before this sign-in), the pre-ADR-113 pick stays (first live by name,
+   the stored id plays no part; it is NOT in the usable set). With a live session the
+   permission gates deny it and only Menu shows, as before; null would read as "no
+   business yet" and open every tab in owner mode.
+4. **Remembered choice**: `active_business_id` in the settings DataStore
+   (`ActiveBusinessSelectionStore`, `core:data/settings`), device-local, never synced, and a
+   `SessionScopedStore` so `SignOutCleaner` wipes it (ADR-040). `select(businessId)` writes
+   it only for a usable business and returns false otherwise. No UI calls it yet; the
+   switcher (step 5) will.
+5. **Business resolution never waits on the network and never flips at start-up**: the
+   identity falls back to the last signed-in account, so the business is resolved under
+   that account's rule while supabase is `Initializing` (which can include a token
+   refresh) or after a lost session. Unchanged: the permission GATES still read the live
+   session (`CurrentUserProvider`), so in those windows they keep their owner-mode default
+   (ADR-017/ADR-089). `SupabaseAuthManager.signOut` removes `active_business_id` in the
+   same edit as the marker, so an interrupted sign-out cannot leave it steering owner mode.
+6. **Booking reads the provider**: both view models take `ActiveBusinessProvider` instead
+   of picking `businesses().first()`. A new-booking form binds to the business it was
+   opened in and saves there even if the active business changes while it is open. An
+   EDIT form binds to the booking's own business only when it is in the usable set; an edit
+   whose business is not usable, or a Save before the form has loaded, is refused, so a
+   booking is never re-homed. `SessionBookingActorProvider` now honors a member's booking
+   grants only for an ACTIVE membership (as RLS `has_perm`); a pending or revoked row gets
+   view-only. `BookingCalendarViewModel` shares one
+   subscription of the active business (`shareIn`, replay 1, cache dropped when stopped);
+   its combines are not atomic across a change of business, and the step-5 switcher resets
+   the screen on a switch. No other bypass exists: `ReminderEngine`, `ItemImagePrefetcher`
+   and `CalendarPeriodicReconciler` deliberately loop every business; onboarding's
+   `existingBusinessId` is only UI state.
+
+**Consequences.** Upgrade: an account that already has several usable businesses lands
+on its default (owned first) until the step-5 switcher ships; nothing is stored, so it
+can pick again then. Switching is a pointer change: no wipe, no drain, works offline; unsynced
+outbox rows of the previous business keep pushing (payloads carry `business_id`, RLS is per
+row). DI: `AuthModule` binds `ActiveBusinessSelector` to the same singleton as
+`ActiveBusinessProvider` (mirrored in `TestAuthModule`); `DataModule` binds the store and
+contributes it `@IntoSet` as a `SessionScopedStore`. Tests: `SessionActiveBusinessProviderTest`
+(pending invite never active — red on the old provider; usable set; default order; stored
+valid/stale/tombstoned/pending; select; sign-out; device-local; email match),
+`ActiveBusinessSelectionStoreTest`, `DefaultSignOutCleanerTest` (wipe with the real store),
+`BookingFormViewModelTest` (writes to the active business; switch mid-form; edit stays in
+its own business; non-usable or orphan edit refused), `SessionBookingActorProviderTest`,
+`AccountIdentityMappingTest`, `DefaultPermissionGuardTest` (claimed row never matches by
+email).
+Known limits: a revoked business row lingers in Room (hidden, not deleted); a business
+created signed out keeps its `local-…` owner id after sign-in, so it stays unusable (as
+before this ADR; adoption is separate work); reminders still
+plan for every business (ADR-098 §4: a tap on another business's reminder lands on the
+calendar until the switcher adds select-then-open).

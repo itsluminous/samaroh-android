@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.itsluminous.samaroh.core.data.settings.DataStoreActiveBusinessSelectionStore
 import com.itsluminous.samaroh.core.data.settings.SettingsDataStore
 import com.itsluminous.samaroh.core.data.sync.SyncAuthGate
 import com.itsluminous.samaroh.core.data.sync.SyncAuthState
@@ -16,6 +17,7 @@ import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.exceptions.RestException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -51,21 +53,26 @@ class SupabaseAuthManager
         override val isConfigured: Boolean = client != null
 
         override val session: Flow<Session?> =
-            client?.auth?.sessionStatus?.map { status ->
-                when (status) {
-                    is SessionStatus.Authenticated -> status.session.user?.toSession()
-                    // A refresh that failed TRANSIENTLY (offline, 5xx) keeps the stored
-                    // session — the user is still signed in, the library retries.
-                    is SessionStatus.RefreshFailure ->
-                        client.auth
-                            .currentSessionOrNull()
-                            ?.user
-                            ?.toSession()
-                    else -> null
-                }
-            } ?: flowOf(null)
+            client?.auth?.sessionStatus?.map { status -> status.toSessionOrNull(client) } ?: flowOf(null)
+
+        private fun SessionStatus.toSessionOrNull(client: SupabaseClient): Session? =
+            when (this) {
+                is SessionStatus.Authenticated -> session.user?.toSession()
+                // A refresh that failed TRANSIENTLY (offline, 5xx) keeps the stored
+                // session — the user is still signed in, the library retries.
+                is SessionStatus.RefreshFailure ->
+                    client.auth
+                        .currentSessionOrNull()
+                        ?.user
+                        ?.toSession()
+                else -> null
+            }
 
         private val lastSignedInUser: Flow<String?> = settings.data.map { it[KEY_LAST_SIGNED_IN_USER] }
+
+        /** Live session, else the last signed-in account (start-up load, lost session). */
+        override val accountIdentity: Flow<Session?> =
+            combine(session, lastSignedInUser) { live, marker -> identityOf(live, marker) }.distinctUntilChanged()
 
         override val authState: Flow<SyncAuthState> =
             client?.let { supabase ->
@@ -95,7 +102,13 @@ class SupabaseAuthManager
                 supabase.auth.clearSession()
             } finally {
                 // Deliberate sign-out is not a lost session: no "signed out" banner.
-                settings.edit { it.remove(KEY_LAST_SIGNED_IN_USER) }
+                // The remembered active business goes in the SAME edit (ADR-113): an
+                // interrupted sign-out (process death before SignOutCleaner) must not leave a
+                // stored id steering no-account owner mode over the previous account's data.
+                settings.edit {
+                    it.remove(KEY_LAST_SIGNED_IN_USER)
+                    it.remove(DataStoreActiveBusinessSelectionStore.KEY_ACTIVE_BUSINESS_ID)
+                }
             }
         }
 
@@ -159,6 +172,16 @@ class SupabaseAuthManager
         companion object {
             /** Settings key: user id of the account last signed in on this device (ADR-089). */
             val KEY_LAST_SIGNED_IN_USER = stringPreferencesKey("auth_last_signed_in_user_id")
+
+            /**
+             * Pure identity mapping (unit-tested, ADR-113): the live session wins; without one,
+             * the persisted marker still names the account (loading or lost session); neither
+             * means no account on this device.
+             */
+            fun identityOf(
+                live: Session?,
+                lastSignedInUser: String?,
+            ): Session? = live ?: lastSignedInUser?.takeIf { it.isNotBlank() }?.let { Session(userId = it, email = "") }
 
             /**
              * Pure state mapping (unit-tested). [lastSignedInUser] is the persisted marker —

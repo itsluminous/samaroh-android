@@ -11,10 +11,11 @@ import com.itsluminous.samaroh.core.model.ReminderKind
 import com.itsluminous.samaroh.core.model.ReminderStatus
 import com.itsluminous.samaroh.core.testing.Fixtures
 import com.itsluminous.samaroh.core.testing.MainDispatcherRule
+import com.itsluminous.samaroh.feature.booking.FakeActiveBusinessProvider
+import com.itsluminous.samaroh.feature.booking.FakeActiveBusinessSelector
 import com.itsluminous.samaroh.feature.booking.FakeActorProvider
 import com.itsluminous.samaroh.feature.booking.FakeBookingColorCatalog
 import com.itsluminous.samaroh.feature.booking.FakeBookingRepository
-import com.itsluminous.samaroh.feature.booking.FakeBusinessRepository
 import com.itsluminous.samaroh.feature.booking.FakeEventTypeRepository
 import com.itsluminous.samaroh.feature.booking.FakeFormFieldPrefs
 import com.itsluminous.samaroh.feature.booking.FakeNotificationPromptPrefs
@@ -40,7 +41,9 @@ class BookingFormViewModelTest {
     private val today: LocalDate = LocalDate.of(2026, 8, 25)
 
     private val repository = FakeBookingRepository()
-    private val businessRepository = FakeBusinessRepository(listOf(Fixtures.business()))
+    private val activeBusiness = FakeActiveBusinessProvider(Fixtures.business())
+    private val businessSelector =
+        FakeActiveBusinessSelector(listOf(Fixtures.business(), Fixtures.business(id = "b-other", name = "Other Hall")))
     private val eventTypeRepository = FakeEventTypeRepository(seededPresetFixtures())
     private val actorProvider = FakeActorProvider()
     private val fieldPrefs = FakeFormFieldPrefs()
@@ -52,7 +55,8 @@ class BookingFormViewModelTest {
     ) = BookingFormViewModel(
         savedStateHandle = SavedStateHandle(mapOf("bookingId" to (bookingId ?: ""), "date" to (date?.toString() ?: ""))),
         bookingRepository = repository,
-        businessRepository = businessRepository,
+        activeBusinessProvider = activeBusiness,
+        businessSelector = businessSelector,
         actorProvider = actorProvider,
         eventTypeRepository = eventTypeRepository,
         bookingColorsProvider = FakeBookingColorCatalog(),
@@ -635,6 +639,93 @@ class BookingFormViewModelTest {
                 vm.setEventType(EventTypeChoice.Custom)
                 vm.setCustomLabel("lagan")
                 assertThat(awaitItemMatching { it.customLabel == "lagan" }.isMarkerType).isTrue()
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun `a new booking is written to the session's active business (ADR-113)`() =
+        runTest {
+            activeBusiness.active.value = Fixtures.business(id = "b-zzz", name = "Zzz Hall")
+            val vm = viewModel(date = today)
+            vm.state.test {
+                awaitItemMatching { it.loaded }
+                vm.setCustomerName("Asha")
+                vm.save()
+                awaitItemMatching { it.saved }
+                assertThat(
+                    repository.bookings.value
+                        .single()
+                        .businessId,
+                ).isEqualTo("b-zzz")
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun `a switch while the form is open keeps saving to the business it was opened in`() =
+        runTest {
+            val vm = viewModel(date = today)
+            vm.state.test {
+                awaitItemMatching { it.loaded }
+                activeBusiness.active.value = Fixtures.business(id = "b-other", name = "Other Hall")
+                vm.setCustomerName("Asha")
+                vm.save()
+                awaitItemMatching { it.saved }
+                assertThat(
+                    repository.bookings.value
+                        .single()
+                        .businessId,
+                ).isEqualTo(Fixtures.BUSINESS_ID)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun `editing a booking of another business saves it in its own business`() =
+        runTest {
+            val foreign = Fixtures.booking(businessId = "b-other", startDate = today)
+            repository.bookings.value = listOf(foreign)
+            val vm = viewModel(bookingId = foreign.id)
+            vm.state.test {
+                awaitItemMatching { it.loaded && it.editingId == foreign.id }
+                vm.setCustomerName("New Name")
+                vm.save()
+                awaitItemMatching { it.saved }
+                val updated = repository.bookings.value.single()
+                assertThat(updated.businessId).isEqualTo("b-other")
+                assertThat(updated.customerName).isEqualTo("New Name")
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun `an edit whose business is not local is never re-homed into the active business`() =
+        runTest {
+            val orphan = Fixtures.booking(businessId = "b-gone", startDate = today)
+            repository.bookings.value = listOf(orphan)
+            val vm = viewModel(bookingId = orphan.id)
+            vm.state.test {
+                awaitItemMatching { it.loaded }
+                vm.setCustomerName("New Name")
+                vm.save()
+                assertThat(repository.bookings.value.single()).isEqualTo(orphan)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    @Test
+    fun `an edit of a business that is not usable is never saved (ADR-113)`() =
+        runTest {
+            val foreign = Fixtures.booking(businessId = "b-other", startDate = today)
+            repository.bookings.value = listOf(foreign)
+            businessSelector.usable.value = businessSelector.usable.value.filterNot { it.business.id == "b-other" }
+            val vm = viewModel(bookingId = foreign.id)
+            vm.state.test {
+                awaitItemMatching { it.loaded }
+                vm.setCustomerName("New Name")
+                vm.save()
+                assertThat(repository.bookings.value.single()).isEqualTo(foreign)
                 cancelAndIgnoreRemainingEvents()
             }
         }

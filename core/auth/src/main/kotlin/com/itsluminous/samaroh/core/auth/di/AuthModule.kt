@@ -13,6 +13,7 @@ import com.itsluminous.samaroh.core.auth.SessionHolder
 import com.itsluminous.samaroh.core.auth.SupabaseAuthManager
 import com.itsluminous.samaroh.core.auth.SupabaseMembershipRefresher
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
+import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
 import com.itsluminous.samaroh.core.data.session.CurrentUserProvider
 import com.itsluminous.samaroh.core.data.sync.SyncAuthGate
 import dagger.Binds
@@ -41,8 +42,11 @@ abstract class AuthModule {
 
     @Binds abstract fun bindMembershipRefresher(impl: SupabaseMembershipRefresher): MembershipRefresher
 
-    /** Wave-1 session seam (docs/decisions.md ADR-017). */
+    /** Session seam (ADR-017; multi-business resolution ADR-113). */
     @Binds abstract fun bindActiveBusinessProvider(impl: SessionActiveBusinessProvider): ActiveBusinessProvider
+
+    /** Multi-business selection seam, same instance as the provider (ADR-113). */
+    @Binds abstract fun bindActiveBusinessSelector(impl: SessionActiveBusinessProvider): ActiveBusinessSelector
 
     @Binds abstract fun bindCurrentUserProvider(impl: SessionCurrentUserProvider): CurrentUserProvider
 

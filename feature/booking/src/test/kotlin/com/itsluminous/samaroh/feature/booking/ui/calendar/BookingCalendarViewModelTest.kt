@@ -16,11 +16,11 @@ import com.itsluminous.samaroh.core.model.PaymentReminder
 import com.itsluminous.samaroh.core.model.ReminderStatus
 import com.itsluminous.samaroh.core.testing.Fixtures
 import com.itsluminous.samaroh.core.testing.MainDispatcherRule
+import com.itsluminous.samaroh.feature.booking.FakeActiveBusinessProvider
 import com.itsluminous.samaroh.feature.booking.FakeActorProvider
 import com.itsluminous.samaroh.feature.booking.FakeBookingCalendarPrefs
 import com.itsluminous.samaroh.feature.booking.FakeBookingColorCatalog
 import com.itsluminous.samaroh.feature.booking.FakeBookingRepository
-import com.itsluminous.samaroh.feature.booking.FakeBusinessRepository
 import com.itsluminous.samaroh.feature.booking.FakeEventTypeCatalog
 import com.itsluminous.samaroh.feature.booking.FakeEventTypeRepository
 import com.itsluminous.samaroh.feature.booking.FakeExpensesRepository
@@ -52,7 +52,7 @@ class BookingCalendarViewModelTest {
     private val today: LocalDate = LocalDate.of(2026, 8, 25)
 
     private val repository = FakeBookingRepository()
-    private val businessRepository = FakeBusinessRepository(listOf(Fixtures.business()))
+    private val activeBusiness = FakeActiveBusinessProvider(Fixtures.business())
     private val memberRepository = FakeMemberRepository()
     private val eventTypeRepository = FakeEventTypeRepository(seededPresetFixtures())
     private val invoiceGenerator = FakeInvoiceGenerator()
@@ -64,7 +64,7 @@ class BookingCalendarViewModelTest {
     private fun viewModel(actorProvider: FakeActorProvider = FakeActorProvider()) =
         BookingCalendarViewModel(
             bookingRepository = repository,
-            businessRepository = businessRepository,
+            activeBusinessProvider = activeBusiness,
             memberRepository = memberRepository,
             actorProvider = actorProvider,
             invoiceGenerator = invoiceGenerator,

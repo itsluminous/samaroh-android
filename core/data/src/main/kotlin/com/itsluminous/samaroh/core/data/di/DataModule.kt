@@ -20,12 +20,15 @@ import com.itsluminous.samaroh.core.data.repository.RoomNotesRepository
 import com.itsluminous.samaroh.core.data.session.DefaultSignOutCleaner
 import com.itsluminous.samaroh.core.data.session.SessionScopedStore
 import com.itsluminous.samaroh.core.data.session.SignOutCleaner
+import com.itsluminous.samaroh.core.data.settings.ActiveBusinessSelectionStore
+import com.itsluminous.samaroh.core.data.settings.DataStoreActiveBusinessSelectionStore
 import com.itsluminous.samaroh.core.data.sync.LocalMutationListener
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import dagger.multibindings.Multibinds
 import java.time.Clock
 
@@ -59,6 +62,14 @@ abstract class DataModule {
 
     /** Modules contribute [SessionScopedStore]s via `@IntoSet`; valid when none do (ADR-040). */
     @Multibinds abstract fun sessionScopedStores(): Set<SessionScopedStore>
+
+    /** Remembered active business id (ADR-113). */
+    @Binds abstract fun bindActiveBusinessSelectionStore(impl: DataStoreActiveBusinessSelectionStore): ActiveBusinessSelectionStore
+
+    /** The remembered active business is wiped at sign-out (ADR-040, ADR-113). */
+    @Binds
+    @IntoSet
+    abstract fun bindActiveBusinessSessionScopedStore(impl: DataStoreActiveBusinessSelectionStore): SessionScopedStore
 
     /** Modules contribute [LocalMutationListener]s via `@IntoSet`; valid when none do (ADR-046). */
     @Multibinds abstract fun localMutationListeners(): Set<LocalMutationListener>

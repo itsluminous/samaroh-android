@@ -4,6 +4,7 @@ import com.itsluminous.samaroh.core.data.repository.MemberRepository
 import com.itsluminous.samaroh.core.data.session.CurrentUserProvider
 import com.itsluminous.samaroh.core.model.BookingPermissions
 import com.itsluminous.samaroh.core.model.Business
+import com.itsluminous.samaroh.core.model.MemberStatus
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -114,7 +115,9 @@ class SessionBookingActorProvider
         override suspend fun actorFor(business: Business): BookingActor {
             val userId = currentUserProvider.currentUserId.first()
             if (userId == null || userId == business.ownerUserId) return ownerProvider.actorFor(business)
-            val member = memberRepository.memberForUser(business.id, userId)
+            // Only an ACTIVE membership carries its grants (ADR-113, as RLS `has_perm`): a
+            // pending or revoked row keeps its stored permissions in Room but grants nothing.
+            val member = memberRepository.memberForUser(business.id, userId)?.takeIf { it.status == MemberStatus.ACTIVE }
             return BookingActor(
                 userId = userId,
                 displayName = member?.displayName ?: business.ownerName,

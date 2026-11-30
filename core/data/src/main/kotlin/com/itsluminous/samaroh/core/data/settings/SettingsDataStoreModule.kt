@@ -34,6 +34,8 @@ import javax.inject.Singleton
  *   per-device, per-user delivered/acknowledged/snoozed state of each reminder;
  *   self-pruning, never synced, wiped on sign-out) and `reminder_ledger_scope` (the
  *   remembered user scope — cleared on sign-out)
+ * - `active_business_id` ([ActiveBusinessSelectionStore], ADR-113): the remembered active
+ *   business; written by the switcher, read by the session provider, wiped on sign-out
  */
 @Qualifier
 @Retention(AnnotationRetention.BINARY)

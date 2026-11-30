@@ -43,7 +43,7 @@ class DefaultPermissionGuard
                             effectivePermissions(
                                 session = session,
                                 business = businesses.find { it.id == businessId },
-                                member = members.findFor(session),
+                                member = members.memberFor(session),
                             )
                         }
                     }
@@ -59,14 +59,10 @@ class DefaultPermissionGuard
                             businessRepository.businesses(),
                             memberRepository.membersForBusiness(businessId),
                         ) { businesses, members ->
-                            isOwner(session, businesses.find { it.id == businessId }, members.findFor(session))
+                            isOwner(session, businesses.find { it.id == businessId }, members.memberFor(session))
                         }
                     }
                 }.distinctUntilChanged()
-
-        private fun List<BusinessMember>.findFor(session: Session): BusinessMember? =
-            firstOrNull { it.userId == session.userId }
-                ?: firstOrNull { it.invitedEmail.equals(session.email, ignoreCase = true) }
 
         private fun isOwner(
             session: Session,
