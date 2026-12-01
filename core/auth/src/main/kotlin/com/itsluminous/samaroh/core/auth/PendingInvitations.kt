@@ -88,7 +88,8 @@ class PendingInvitations
          * A membership activated while its business row could not be stored (the network
          * dropped after the activation) would stay unusable: the sync engine pulls businesses
          * by `updated_at`, which an activation does not change. Every read stores any such
-         * missing business row (insert-only), so the joined business appears on the next open.
+         * missing business row (insert-only) and asks for a sync run for its data, so the joined
+         * business appears once that run is done.
          */
         private suspend fun repairJoinedBusinesses(memberships: List<BusinessMember>) {
             val session = sessionHolder.session.first() ?: return
@@ -135,9 +136,10 @@ class PendingInvitations
         /**
          * Accepts [memberId]: only when a fresh read still lists it among the account's own
          * pending invitations, activates it server-side ([MembershipRefresher.activateInvite],
-         * which stores the activated row), stores the business row when the device has none,
-         * asks for a sync (the business's data), and waits until it is usable. Nothing is
-         * selected here: the caller selects [InvitationAccept.Accepted.businessId] afterwards.
+         * which stores the activated row), asks for a sync run (the business's data), stores
+         * the business row when the device has none (one retry when that fails, with another
+         * sync run if it then stores), and waits until it is usable. Nothing is selected here:
+         * the caller selects [InvitationAccept.Accepted.businessId] afterwards.
          * Activated but not usable in time (the business row could not be stored): Failed —
          * the invitation is no longer pending, and the next [load] stores the business row.
          */
@@ -149,14 +151,19 @@ class PendingInvitations
             // (it ran while the account was only invited), and requestImmediateSync keeps it.
             syncScheduler.requestSyncOnLocalChange()
             // The business row may fail to store once (network drop right after the
-            // activation): one more pull before giving up.
-            repeat(USABLE_ATTEMPTS) {
-                membershipRefresher.pullBusinessIfMissing(invitation.businessId)
+            // activation): one more pull before giving up, only while the row is missing.
+            repeat(USABLE_ATTEMPTS) { attempt ->
+                val wasMissing = businessRepository.business(invitation.businessId) == null
+                val present = membershipRefresher.pullBusinessIfMissing(invitation.businessId)
+                // Stored late: the run requested above may be over, so its data needs another.
+                if (present && wasMissing && attempt > 0) syncScheduler.requestSyncOnLocalChange()
                 val usable =
                     withTimeoutOrNull(USABLE_TIMEOUT_MS) {
                         businessSelector.usableBusinesses.first { list -> list.any { it.business.id == invitation.businessId } }
                     }
                 if (usable != null) return InvitationAccept.Accepted(invitation.businessId)
+                // The row is on the device, so another pull cannot change the outcome.
+                if (present) return InvitationAccept.Failed
             }
             return InvitationAccept.Failed
         }

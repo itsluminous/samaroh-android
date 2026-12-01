@@ -260,18 +260,44 @@ class PendingInvitationsTest {
         }
 
     @Test
-    fun `an accept whose first business pull fails retries once and is accepted`() =
+    fun `an accept whose first business pull fails retries once, then syncs the stored row`() =
         runTest {
-            businesses["b1"] = business("b1")
             refresher.result = MembershipRefreshResult.Refreshed(listOf(row("m1", "b1")))
             var pulls = 0
-            refresher.onPull = {
+            refresher.pullAnswer = {
                 pulls++
-                if (pulls == 2) usable.value = listOf(BusinessChoice(business("b1"), isOwner = false))
+                if (pulls == 2) {
+                    businesses["b1"] = business("b1")
+                    usable.value = listOf(BusinessChoice(business("b1"), isOwner = false))
+                }
+                pulls == 2
             }
 
             assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Accepted("b1"))
             assertThat(pulls).isEqualTo(2)
+            // One run after the activation, one more for the row stored late.
+            assertThat(syncRequests).isEqualTo(2)
+        }
+
+    @Test
+    fun `an accept pulls at most twice, and not again once the row is on the device`() =
+        runTest {
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(row("m1", "b1"), row("m2", "b2")))
+            var pulls = 0
+            refresher.pullAnswer = {
+                pulls++
+                false
+            }
+            assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Failed)
+            assertThat(pulls).isEqualTo(2)
+
+            pulls = 0
+            refresher.pullAnswer = { id ->
+                if (id == "b2") pulls++
+                true
+            }
+            assertThat(invitations.accept("m2")).isEqualTo(InvitationAccept.Failed)
+            assertThat(pulls).isEqualTo(1)
         }
 
     private class ScriptedRefresher : MembershipRefresher {
@@ -294,12 +320,11 @@ class PendingInvitationsTest {
             (result as? MembershipRefreshResult.Refreshed)?.let { MembershipSnapshot(it.memberships, readBusinesses) }
 
         var pullResult = true
-        var onPull: () -> Unit = {}
+        var pullAnswer: (String) -> Boolean = { pullResult }
 
         override suspend fun pullBusinessIfMissing(businessId: String): Boolean {
             pulled += businessId
-            onPull()
-            return pullResult
+            return pullAnswer(businessId)
         }
 
         override suspend fun activateInvite(memberId: String): Boolean {

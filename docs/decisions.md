@@ -5539,7 +5539,8 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    a NEW sync run (`requestSyncOnLocalChange`, REPLACE: the sign-in sync may still be running
    from before the activation, and `requestImmediateSync` keeps it), stores the business row
    only when the device has none (`pullBusinessIfMissing`, never overwriting), and waits 5 s
-   for it to be usable (one more pull and wait if it is not); it selects nothing. The
+   for it to be usable (one more pull, and a sync run if it then stores, only while the row
+   is missing); it selects nothing. The
    switcher then switches through `MainViewModel.switchBusiness` (ADR-116: `select()` refuses
    a non-usable business); onboarding calls `select()` and finishes only when it returns
    true. A failure marks the row with `onboarding.join.accept_failed` and re-reads (offline
@@ -5549,8 +5550,7 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    invitation is no longer pending, and the sync engine would not bring the row (it pulls
    businesses by `updated_at`, which an activation does not change). So every `load()`
    stores the missing business of the caller's own ACTIVE, live memberships (insert-only)
-   and requests a new sync run for its data: it appears on the next switcher open, also for
-   an invitation accepted on another device.
+   and requests a new sync run for its data: the business appears once that run is done.
 4. **Switcher.** After the businesses: header `business.invites.title`, one row per
    invitation (mail icon, business name, `onboarding.join.invited_as`, Accept & join;
    without a business name, "Invited as …" once). Create new business stays pinned last.
@@ -5564,13 +5564,15 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    invitations after the businesses, Create last. Email and Google sign-in both pass
    through it. 0 usable keeps the existing join step.
 
-**Tests.** Feature, not a defect: no red-first test. Unit: `SupabaseMembershipRefresherReadTest`
-(the real class without a server: the read writes nothing; a local business row is never
-replaced; no server HTTP mock, which would need a new test dependency), `PendingInvitationsTest` (own
+**Tests.** Feature, not a defect: no red-first test. Unit:
+`SupabaseMembershipRefresherReadTest` (the real class without a server: the read writes
+nothing; a local business row is never replaced; no server HTTP mock, which would need a
+new test dependency), `PendingInvitationsTest` (own
 rows only incl. an owner's view of others', untrimmed email, claimed by another; usable,
 removed, blank email; offline/signed-out/unconfigured unavailable; accept activates then
 reports with a new sync run; one retry of the business pull; another person's id never
-activated; failures; the insert-only repair of own active memberships only, and its sync), `OnboardingViewModelTest`
+activated; failures; the insert-only repair of own active memberships only, and its sync),
+`OnboardingViewModelTest`
 (step shown with only own invitation; owner sees none; offline skips; Not now with 1 and 2;
 accept selects after activation, from the step and the picker; refused; never usable;
 another person's id; Check again offline), `BusinessInvitationsViewModelTest`,
