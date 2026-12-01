@@ -4,11 +4,11 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.LocaleList
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +29,9 @@ import com.itsluminous.samaroh.core.auth.Session
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
 import com.itsluminous.samaroh.core.designsystem.theme.SamarohTheme
 import com.itsluminous.samaroh.core.i18n.R
+import com.itsluminous.samaroh.core.model.BookingPermissions
 import com.itsluminous.samaroh.core.model.BusinessMember
+import com.itsluminous.samaroh.core.model.MemberPermissions
 import com.itsluminous.samaroh.core.model.MemberStatus
 import com.itsluminous.samaroh.core.testing.Fixtures
 import com.itsluminous.samaroh.feature.onboarding.ui.BUSINESS_ROW_TEST_TAG
@@ -89,7 +91,9 @@ private object InvitationFixture {
                 ),
             members =
                 listOf(
-                    invited(MY_INVITE_ID, MANGALAM_ID, MY_EMAIL, "Asha"),
+                    // The owner lets Asha see bookings: accepting lands on Mangalam's calendar.
+                    invited(MY_INVITE_ID, MANGALAM_ID, MY_EMAIL, "Asha")
+                        .copy(permissions = MemberPermissions(booking = BookingPermissions(view = true))),
                     invited(SITA_INVITE_ID, Fixtures.BUSINESS_ID, "sita@example.com", "Sita"),
                     // Another person's invitation to a business this account does NOT use: only
                     // the own-invitation rule (not the usable-set filter) can drop it.
@@ -159,6 +163,7 @@ abstract class SwitcherInvitationsTest(
         waitForContentDescription(string(R.string.business_switcher_open, "Mangalam Garden"))
         assertThat(refresher.activated).containsExactly(InvitationFixture.MY_INVITE_ID)
         assertThat(activeBusinessId()).isEqualTo(InvitationFixture.MANGALAM_ID)
+        waitForContentDescription(string(R.string.booking_calendar_prev_month))
         screenshotBothThemes("invites-accepted")
 
         // The joined business is now a usable business, not an invitation.
@@ -242,7 +247,10 @@ abstract class InvitationScreensDeviceTest(
         compose.setContent {
             CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides localized.resources.configuration) {
                 SamarohTheme(darkTheme = dark, dynamicColor = false) {
-                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) { content() }
+                    // A Surface, as the app's scaffold: it sets the content colour unstyled text uses.
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        Box(Modifier.safeDrawingPadding()) { content() }
+                    }
                 }
             }
         }
