@@ -49,8 +49,9 @@ sealed interface InvitationAccept {
  * sheet, the first-sign-in picker and the after-sign-in invitations step.
  *
  * Invitations need the network: [load] always reads the server
- * ([MembershipRefresher.readMemberships], which writes nothing to Room) and never offers rows
- * only cached on the device. RLS is NOT a filter here: an owner reads every pending row of
+ * ([MembershipRefresher.readMemberships], which replaces nothing in Room; the only write is
+ * the insert-only repair of a joined business row) and never offers rows only cached on the
+ * device. RLS is NOT a filter here: an owner reads every pending row of
  * its own business (002 `business_members_select`), and the self-activation guard exempts
  * owners, so a row is offered only when it names the caller the way migration 004 activates
  * (`user_id` = caller, or unclaimed and addressed to the caller's email) and its business is
@@ -66,7 +67,10 @@ class PendingInvitations
         private val businessRepository: BusinessRepository,
         private val syncScheduler: SyncScheduler,
     ) {
-        /** Reads the server and returns the account's own pending invitations. */
+        /**
+         * Reads the server and returns the account's own pending invitations. Writes nothing
+         * but a missing business row of the caller's own ACTIVE memberships (insert-only).
+         */
         suspend fun load(): InvitationsLoad {
             val snapshot = membershipRefresher.readMemberships() ?: return InvitationsLoad.Unavailable
             repairJoinedBusinesses(snapshot.memberships)
@@ -88,12 +92,15 @@ class PendingInvitations
          */
         private suspend fun repairJoinedBusinesses(memberships: List<BusinessMember>) {
             val session = sessionHolder.session.first() ?: return
-            memberships
-                .filter { it.userId == session.userId && it.status == MemberStatus.ACTIVE && it.deletedAt == null }
-                .map { it.businessId }
-                .distinct()
-                .filter { businessRepository.business(it) == null }
-                .forEach { membershipRefresher.pullBusinessIfMissing(it) }
+            val stored =
+                memberships
+                    .filter { it.userId == session.userId && it.status == MemberStatus.ACTIVE && it.deletedAt == null }
+                    .map { it.businessId }
+                    .distinct()
+                    .filter { businessRepository.business(it) == null }
+                    .count { membershipRefresher.pullBusinessIfMissing(it) }
+            // Its bookings, members and the rest arrive with the business: a NEW sync run.
+            if (stored > 0) syncScheduler.requestSyncOnLocalChange()
         }
 
         private suspend fun localBusiness(id: String): BusinessSummary? =
@@ -138,20 +145,28 @@ class PendingInvitations
             val current = load() as? InvitationsLoad.Loaded ?: return InvitationAccept.Failed
             val invitation = current.invitations.firstOrNull { it.memberId == memberId } ?: return InvitationAccept.Failed
             if (!membershipRefresher.activateInvite(invitation.memberId)) return InvitationAccept.Failed
-            membershipRefresher.pullBusinessIfMissing(invitation.businessId)
             // A NEW run for the joined business's data: the sign-in sync may still be running
             // (it ran while the account was only invited), and requestImmediateSync keeps it.
             syncScheduler.requestSyncOnLocalChange()
-            val usable =
-                withTimeoutOrNull(USABLE_TIMEOUT_MS) {
-                    businessSelector.usableBusinesses.first { list -> list.any { it.business.id == invitation.businessId } }
-                }
-            return if (usable != null) InvitationAccept.Accepted(invitation.businessId) else InvitationAccept.Failed
+            // The business row may fail to store once (network drop right after the
+            // activation): one more pull before giving up.
+            repeat(USABLE_ATTEMPTS) {
+                membershipRefresher.pullBusinessIfMissing(invitation.businessId)
+                val usable =
+                    withTimeoutOrNull(USABLE_TIMEOUT_MS) {
+                        businessSelector.usableBusinesses.first { list -> list.any { it.business.id == invitation.businessId } }
+                    }
+                if (usable != null) return InvitationAccept.Accepted(invitation.businessId)
+            }
+            return InvitationAccept.Failed
         }
 
         private companion object {
             /** Upper bound for the activated membership to reach the usable set (local Room writes). */
             const val USABLE_TIMEOUT_MS = 5_000L
+
+            /** Business-row pulls before an activated invitation counts as not usable here. */
+            const val USABLE_ATTEMPTS = 2
         }
     }
 

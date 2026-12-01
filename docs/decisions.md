@@ -5528,28 +5528,29 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    owner row, live, and either claimed by the caller (`user_id`) or unclaimed and addressed
    to the caller's non-blank email (case-insensitive, not trimmed, as 004), and its business
    is not already usable and not removed.
-2. **Network only, read-only.** `load()` always reads the server through
-   `readMemberships()`, which writes NOTHING to Room: `refresh()` replaces local business and
-   member rows and would revert unsynced edits (an offline invoice counter bump) on every
-   switcher open. A failed read is `Unavailable` and shows no Invitations section (web's
-   failed-read state), never rows cached in Room. (The sign-in step reuses the rows the
-   sign-in `refresh()` already read, as before this change.)
+2. **Network only, nothing replaced.** `load()` always reads the server through
+   `readMemberships()`, which writes nothing to Room (`refresh()` replaces local business
+   and member rows and would revert unsynced edits, such as an offline invoice counter bump,
+   on every switcher open). Its only write is the insert-only repair below. A failed read is
+   `Unavailable` and shows no Invitations section (web's failed-read state), never rows
+   cached in Room. The sign-in step reuses the rows the sign-in `refresh()` already read.
 3. **Accept, then select.** `accept()` re-reads and accepts only an id still among the
-   caller's own invitations, activates it (`activateInvite`, which stores that row), stores
-   the business row only when the device has none (`pullBusinessIfMissing`, never
-   overwriting), requests a NEW sync run (`requestSyncOnLocalChange`, REPLACE: the sign-in
-   sync may still be running from before the activation, and `requestImmediateSync` keeps
-   it), and waits (5 s) until it is in the usable set; it selects nothing. Activated but not
-   usable in time (the business row could not be stored): no selection; the invitation is no
-   longer pending, so the step continues as Not now. The sync engine would never bring that
-   row (it pulls businesses by `updated_at`, which an activation does not change), so every
-   `load()` stores the missing business of the caller's own ACTIVE memberships (insert-only):
-   it appears on the next switcher open. The switcher then switches
-   through `MainViewModel.switchBusiness` (ADR-116: `select()` refuses a non-usable
-   business); onboarding calls `select()` and finishes only when it returns true. A failure
-   marks the row with `onboarding.join.accept_failed` and re-reads (offline keeps the row).
-   While an accept runs, the businesses, the other rows and Create are disabled, and the
-   shell holds reminder routing (the accept is about to switch business).
+   caller's own invitations, activates it (`activateInvite`, which stores that row), requests
+   a NEW sync run (`requestSyncOnLocalChange`, REPLACE: the sign-in sync may still be running
+   from before the activation, and `requestImmediateSync` keeps it), stores the business row
+   only when the device has none (`pullBusinessIfMissing`, never overwriting), and waits 5 s
+   for it to be usable (one more pull and wait if it is not); it selects nothing. The
+   switcher then switches through `MainViewModel.switchBusiness` (ADR-116: `select()` refuses
+   a non-usable business); onboarding calls `select()` and finishes only when it returns
+   true. A failure marks the row with `onboarding.join.accept_failed` and re-reads (offline
+   keeps the row). While an accept runs, the businesses, the other rows and Create are
+   disabled, and the shell holds reminder routing (the accept is about to switch business).
+   **Repair.** Activated but never usable here (the business row could not be stored): the
+   invitation is no longer pending, and the sync engine would not bring the row (it pulls
+   businesses by `updated_at`, which an activation does not change). So every `load()`
+   stores the missing business of the caller's own ACTIVE, live memberships (insert-only)
+   and requests a new sync run for its data: it appears on the next switcher open, also for
+   an invitation accepted on another device.
 4. **Switcher.** After the businesses: header `business.invites.title`, one row per
    invitation (mail icon, business name, `onboarding.join.invited_as`, Accept & join;
    without a business name, "Invited as …" once). Create new business stays pinned last.
@@ -5558,17 +5559,18 @@ unless a test scripts a server). No new string key: reuses `business.invites.*` 
    (from the sign-in refresh) gets the `INVITES` step first: `onboarding.join.title`,
    `business.invites.sign_in_subtitle`, cards with Accept & join, then Not now (continues
    as without invitations: picker for 2+ with nothing usable remembered, else the app) and
-   Check again. When a re-read leaves no invitation (accepted elsewhere, withdrawn), the step
-   continues as Not now. Back does nothing there (signed in). The picker lists the invitations after
-   the businesses, Create last. Email and Google sign-in both pass through it. 0 usable
-   keeps the existing join step.
+   Check again. When a re-read leaves no invitation (accepted elsewhere, withdrawn), the
+   step continues as Not now. Back does nothing there (signed in). The picker lists the
+   invitations after the businesses, Create last. Email and Google sign-in both pass
+   through it. 0 usable keeps the existing join step.
 
 **Tests.** Feature, not a defect: no red-first test. Unit: `SupabaseMembershipRefresherReadTest`
 (the real class without a server: the read writes nothing; a local business row is never
 replaced; no server HTTP mock, which would need a new test dependency), `PendingInvitationsTest` (own
 rows only incl. an owner's view of others', untrimmed email, claimed by another; usable,
 removed, blank email; offline/signed-out/unconfigured unavailable; accept activates then
-reports; another person's id never activated; failures), `OnboardingViewModelTest`
+reports with a new sync run; one retry of the business pull; another person's id never
+activated; failures; the insert-only repair of own active memberships only, and its sync), `OnboardingViewModelTest`
 (step shown with only own invitation; owner sees none; offline skips; Not now with 1 and 2;
 accept selects after activation, from the step and the picker; refused; never usable;
 another person's id; Check again offline), `BusinessInvitationsViewModelTest`,

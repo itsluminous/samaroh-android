@@ -231,12 +231,47 @@ class PendingInvitationsTest {
                         row("joined", "b-missing", userId = me.userId, status = MemberStatus.ACTIVE),
                         row("joined-2", "b-have", userId = me.userId, status = MemberStatus.ACTIVE),
                         row("other", "b-other", email = "sita@example.com", userId = "sita-uid", status = MemberStatus.ACTIVE),
+                        row("revoked", "b-revoked", userId = me.userId, status = MemberStatus.REVOKED),
+                        row("left", "b-left", userId = me.userId, status = MemberStatus.ACTIVE, deletedAt = now),
+                        row("pending", "b-pending", userId = me.userId),
                     ),
                 )
+
+            val load = invitations.load() as InvitationsLoad.Loaded
+
+            assertThat(refresher.pulled).containsExactly("b-missing")
+            // The repaired business arrives with its data: a new sync run.
+            assertThat(syncRequests).isEqualTo(1)
+            // It is a membership, not an invitation; only the pending row is offered.
+            assertThat(load.invitations.map { it.memberId }).containsExactly("pending")
+        }
+
+    @Test
+    fun `a failed repair asks for no sync`() =
+        runTest {
+            refresher.pullResult = false
+            refresher.result =
+                MembershipRefreshResult.Refreshed(listOf(row("joined", "b-missing", userId = me.userId, status = MemberStatus.ACTIVE)))
 
             invitations.load()
 
             assertThat(refresher.pulled).containsExactly("b-missing")
+            assertThat(syncRequests).isEqualTo(0)
+        }
+
+    @Test
+    fun `an accept whose first business pull fails retries once and is accepted`() =
+        runTest {
+            businesses["b1"] = business("b1")
+            refresher.result = MembershipRefreshResult.Refreshed(listOf(row("m1", "b1")))
+            var pulls = 0
+            refresher.onPull = {
+                pulls++
+                if (pulls == 2) usable.value = listOf(BusinessChoice(business("b1"), isOwner = false))
+            }
+
+            assertThat(invitations.accept("m1")).isEqualTo(InvitationAccept.Accepted("b1"))
+            assertThat(pulls).isEqualTo(2)
         }
 
     private class ScriptedRefresher : MembershipRefresher {
@@ -258,9 +293,13 @@ class PendingInvitationsTest {
         override suspend fun readMemberships(): MembershipSnapshot? =
             (result as? MembershipRefreshResult.Refreshed)?.let { MembershipSnapshot(it.memberships, readBusinesses) }
 
+        var pullResult = true
+        var onPull: () -> Unit = {}
+
         override suspend fun pullBusinessIfMissing(businessId: String): Boolean {
             pulled += businessId
-            return true
+            onPull()
+            return pullResult
         }
 
         override suspend fun activateInvite(memberId: String): Boolean {

@@ -53,8 +53,9 @@ interface SyncScheduler {
      * trigger. The implementation collapses bursts of edits into ONE run a few seconds
      * after the last write; offline the request simply waits on the CONNECTED
      * constraint. Default delegates to [requestImmediateSync] so simple/fake
-     * implementations stay valid. Also used after accepting an invitation (ADR-117): it
-     * starts a NEW run even while one is running, which [requestImmediateSync] would keep.
+     * implementations stay valid. Also used after accepting an invitation (ADR-117), so a
+     * production implementation must start a NEW run even while one is running (the
+     * WorkManager one REPLACEs), which [requestImmediateSync] would keep.
      */
     fun requestSyncOnLocalChange() = requestImmediateSync()
 }
