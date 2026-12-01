@@ -5581,3 +5581,37 @@ another person's id; Check again offline), `BusinessInvitationsViewModelTest`,
 `SwitcherInvitationsOffline*Test` (en/hi), `InvitationScreens*DeviceTest` (en/hi/hi-Latn).
 Known limit (as ADR-116): no hermetic real sign-in, so the step decision is unit-tested and
 its screen device-tested.
+
+## ADR-118 — Only the invitee makes a membership active (shared migrations 015, 016) (2026-12-01)
+
+**Status:** accepted (kupraki: owners stop being able to make someone an active member
+without that person accepting, "Open a shared migration task"; sign-up: "Require Accept
+after sign-up too"). Consumes samaroh-shared `345c190` (`015_member_consent.sql`) and
+`96af774` (`016_signup_invite_accept.sql`); submodule at `4f71cc6` (guide wording below).
+No code change, no contract change. Web parity: samaroh-web `docs/decisions.md`
+2026-12-01 entry.
+
+**Database rule.** An owner inserts only pending invitations for others (`invited`, not
+owner, no user id; 004's email link still fills the account); only the invitee's Accept
+turns a row `active`. Owners keep names, permissions, revoke and soft delete. Refused for
+owners: activating, un-deleting or restoring someone else's row to `active`, linking a row
+to another account, moving it to another business, marking a not-yet-accepted row as
+owner, and changing `businesses.owner_user_id`. Service role and auth triggers are
+unchanged. After 016, sign-up only links a new account to its pending invitations (status
+stays `invited`); the person accepts on the join / invitations step like an existing
+account. Amends spec §3 (auto-activation at sign-up).
+
+**Android impact: none in code.** Onboarding's invite-only fork already shows the join
+screen for an account whose memberships are all invited, and the after-sign-in invitations
+step (ADR-117) accepts through the 004 self-activation. Member add (new invited row),
+permission edits and revoke stay whole-row outbox upserts (`RoomRepositories.saveMember` →
+`SyncEngine` → `PostgrestRemoteStore.upsert`), which pass because they do not make a row
+newly active. Android has no Restore access action (web's Restore now re-invites,
+`revoked -> invited`). A stale upsert that would un-revoke or re-activate a member (edited
+here after another device revoked it) is now refused by the server (42501): the outbox
+records the failure, holds only that entity's later ops, and the entry shows on Sync status
+with its discard action; other entities keep syncing.
+
+**Guide** (ADR-108): members show as Invited until they tap Accept & join; the Restore
+access step is web-only; Join the business you were invited to keeps its Android fork step
+and gains web steps (Your invitations after sign-in; Not now). `HelpGuideContractTest` and `HelpCatalogTest` hold unchanged.
