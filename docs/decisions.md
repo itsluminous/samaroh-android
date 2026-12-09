@@ -5712,3 +5712,43 @@ start-destination filing of saved state (navigation 2.8.5); both orders are e2e-
 (every module) applies, as before this change; a stored landing then picks which tab shows
 first until the tab gate moves an unpermitted one (pre-existing window, feature gates still
 hide the data).
+
+## ADR-120 — Calendar sync runs only for accounts that may manage it (2026-12-09)
+
+**Status:** accepted. Field report (kupraki, 2026-12-09). No frozen-contract change: one
+`core:auth` helper, one injected dependency in `CalendarSyncEngine`, a narrower toggle gate.
+Web has no Google Calendar sync and never writes `business_settings` — nothing to mirror.
+
+**Context.** A member who owns their own business (Google linked, calendar sync once on)
+joined another business as a viewer. That business's owner has calendar sync on, so its
+pulled `business_settings` row says `gcal_sync_enabled = true` and names the OWNER's
+calendar. `CalendarPeriodicReconciler` schedules a pass for every local business with sync
+on, and `CalendarSyncEngine.syncBusiness` checked only that flag. On the member's device
+the owner's calendar is invisible to the member's token (404/403 → "gone"), so the engine
+created a new calendar named after the business in the MEMBER's Google account, pushed the
+business's bookings there, and queued the calendar registration as a whole-row
+`business_settings` upsert. RLS allows that write only with `settings.manage_business`
+(shared `002_rls.sql`; 015/016 do not touch it), so it failed with 42501 on every sync.
+Disabling sync in the member's own business changes a different row. Discard (ADR-080)
+re-pulls the owner's row, and the next booking change repeats the whole thing with yet
+another calendar.
+
+**Decision.** `MemberPermissions.mayRunCalendarSync()` (`core:auth`) = `settings.gcal_sync`
+AND `settings.manage_business`; owners hold both (`PermissionMatrix.fullAccess`).
+1. `CalendarSyncEngine.syncBusiness` returns before any Google call unless the account
+   passes it for that business. The engine is the single choke point: the reconciler, both
+   booking triggers and the worker all end there, so a member's periodic job is a free no-op.
+   The reconciler is left unchanged on purpose: it runs at process start before the session
+   restores, and a session-dependent gate there would cancel owners' periodic jobs.
+2. The Settings toggle and `setGcalSyncEnabled` use the same predicate (was owner or
+   `gcal_sync` alone). `gcal_sync` without `manage_business` could only queue a rejected
+   write; no live member holds that mix (2026-12-09).
+
+**Not changed.** RLS (a migration letting `gcal_sync` write the calendar columns is a
+separate, owner-approved change); the whole-row upsert (all tables push whole rows; the
+columns are synced, none is device-local); Discard (already offered on the error row).
+
+**Tests.** `MemberCalendarSyncTest` (real Room, repositories and `DefaultPermissionGuard`,
+faked Calendar API): viewer device makes no calendar and queues nothing, before and after a
+Discard re-pull; the owner device still registers its calendar. `SettingsViewModelTest`:
+the toggle needs both keys.

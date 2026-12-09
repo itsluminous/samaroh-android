@@ -3,7 +3,9 @@ package com.itsluminous.samaroh.core.google.calendar
 import android.content.Context
 import android.content.res.Configuration
 import android.util.Log
+import com.itsluminous.samaroh.core.auth.PermissionGuard
 import com.itsluminous.samaroh.core.auth.SessionHolder
+import com.itsluminous.samaroh.core.auth.permissions.mayRunCalendarSync
 import com.itsluminous.samaroh.core.data.repository.BookingRepository
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.sync.OutboxOperation
@@ -62,6 +64,13 @@ import javax.inject.Singleton
  * in-process [Mutex] (the one-shot and periodic workers may fire concurrently), and the
  * push state is persisted under [NonCancellable] so a cancelled worker can never lose
  * the record of already-created events (the pre-ADR-046 duplicate source).
+ *
+ * Who pushes (ADR-120): only an account that may run calendar sync for the business
+ * ([mayRunCalendarSync]: owner, or `settings.gcal_sync` + `settings.manage_business`). A
+ * member of a business whose owner turned sync on is skipped before any Google call: the
+ * owner's calendar is invisible to the member's token, so the pass used to create a new
+ * calendar in the MEMBER's Google account, push the business's bookings there and queue a
+ * `business_settings` registration the server rejects (RLS needs `manage_business`).
  */
 @Singleton
 class CalendarSyncEngine
@@ -71,6 +80,7 @@ class CalendarSyncEngine
         private val bookingRepository: BookingRepository,
         private val businessRepository: BusinessRepository,
         private val sessionHolder: SessionHolder,
+        private val permissionGuard: PermissionGuard,
         private val linkDao: GoogleAccountLinkDao,
         private val calendarService: CalendarService,
         private val stateStore: GcalSyncStateStore,
@@ -94,6 +104,9 @@ class CalendarSyncEngine
                 syncMutex.withLock {
                     val settings = businessRepository.settings(businessId).first()
                     if (settings?.gcalSyncEnabled != true) return@withLock
+                    // ADR-120: another account's sync (an owner turned it on for a business
+                    // this account only belongs to) is not this device's to push.
+                    if (!permissionGuard.permissions(businessId).first().mayRunCalendarSync()) return@withLock
                     // The calendar carries the business's own name (ADR-048); the localized
                     // "Samaroh" is only the blank-name fallback.
                     val business = businessRepository.business(businessId)

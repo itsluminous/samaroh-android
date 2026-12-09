@@ -3,8 +3,10 @@ package com.itsluminous.samaroh.core.google.calendar
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.itsluminous.samaroh.core.auth.PermissionGuard
 import com.itsluminous.samaroh.core.auth.Session
 import com.itsluminous.samaroh.core.auth.SessionHolder
+import com.itsluminous.samaroh.core.auth.permissions.PermissionMatrix
 import com.itsluminous.samaroh.core.data.repository.BookingRepository
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.sync.OutboxOperation
@@ -18,6 +20,7 @@ import com.itsluminous.samaroh.core.model.BookingStatus
 import com.itsluminous.samaroh.core.model.Business
 import com.itsluminous.samaroh.core.model.BusinessSettings
 import com.itsluminous.samaroh.core.model.DateBlock
+import com.itsluminous.samaroh.core.model.MemberPermissions
 import com.itsluminous.samaroh.core.model.PaymentReminder
 import com.itsluminous.samaroh.core.testing.Fixtures
 import kotlinx.coroutines.CancellationException
@@ -291,6 +294,13 @@ class CalendarSyncEngineTest {
         override suspend fun signOut() = Unit
     }
 
+    /** The device's account owns every business here (ADR-120 gate passes). */
+    private class OwnerPermissionGuard : PermissionGuard {
+        override fun permissions(businessId: String): Flow<MemberPermissions> = flowOf(PermissionMatrix.fullAccess())
+
+        override fun isOwner(businessId: String): Flow<Boolean> = flowOf(true)
+    }
+
     private class RecordingOutboxWriter : OutboxWriter {
         val enqueued = mutableListOf<Pair<String, String>>() // entityType to entityId
 
@@ -337,6 +347,7 @@ class CalendarSyncEngineTest {
         bookingRepository = bookings,
         businessRepository = business,
         sessionHolder = FakeSessionHolder(),
+        permissionGuard = OwnerPermissionGuard(),
         linkDao = linkDao,
         calendarService = service,
         stateStore = stateStore,

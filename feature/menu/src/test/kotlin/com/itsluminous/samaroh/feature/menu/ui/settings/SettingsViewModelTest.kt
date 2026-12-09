@@ -99,14 +99,21 @@ class SettingsViewModelTest {
         }
 
     @Test
-    fun `gcal toggle is gated by the gcal_sync permission or ownership`() =
+    fun `gcal toggle is gated by gcal_sync plus manage_business, or ownership`() =
         runTest(dispatcherRule.dispatcher) {
             val collector = launch { viewModel.uiState.collect {} }
             runCurrent()
             assertThat(viewModel.uiState.value.canToggleGcalSync).isFalse()
 
+            // ADR-120: gcal_sync alone cannot write business_settings (RLS needs
+            // manage_business), so the toggle stays hidden.
             permissionGuard.permissionsFlow.value =
                 MemberPermissions(settings = SettingsPermissions(gcalSync = true))
+            runCurrent()
+            assertThat(viewModel.uiState.value.canToggleGcalSync).isFalse()
+
+            permissionGuard.permissionsFlow.value =
+                MemberPermissions(settings = SettingsPermissions(gcalSync = true, manageBusiness = true))
             runCurrent()
             assertThat(viewModel.uiState.value.canToggleGcalSync).isTrue()
 
@@ -123,7 +130,7 @@ class SettingsViewModelTest {
             val collector = launch { viewModel.uiState.collect {} }
             runCurrent()
             permissionGuard.permissionsFlow.value =
-                MemberPermissions(settings = SettingsPermissions(gcalSync = true))
+                MemberPermissions(settings = SettingsPermissions(gcalSync = true, manageBusiness = true))
             runCurrent()
 
             viewModel.setGcalSyncEnabled(true)

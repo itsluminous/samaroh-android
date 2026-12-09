@@ -242,7 +242,7 @@ fun SettingsScreen(
                 }
         }
 
-        // Google Calendar sync toggle — gated by the gcal_sync permission (§4.4).
+        // Google Calendar sync toggle — owner, or gcal_sync + manage_business (§4.4, ADR-120).
         if (state.canToggleGcalSync && state.linkState !is GoogleLinkState.NotConfigured) {
             ListItem(
                 headlineContent = { Text(stringResource(R.string.settings_gcal_title)) },

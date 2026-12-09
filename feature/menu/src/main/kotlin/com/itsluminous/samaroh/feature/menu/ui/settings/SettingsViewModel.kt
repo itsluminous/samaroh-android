@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.itsluminous.samaroh.core.auth.PermissionGuard
+import com.itsluminous.samaroh.core.auth.permissions.mayRunCalendarSync
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
 import com.itsluminous.samaroh.core.data.settings.ImageQualityPreferences
@@ -43,7 +44,7 @@ data class SettingsUiState(
     val businessName: String? = null,
     val device: DeviceSettings? = null,
     val linkState: GoogleLinkState = GoogleLinkState.NotLinked,
-    /** `settings.gcal_sync` permission or owner (§3). */
+    /** Owner, or `settings.gcal_sync` + `settings.manage_business` (§3, ADR-120). */
     val canToggleGcalSync: Boolean = false,
     val gcalSyncEnabled: Boolean = false,
     /**
@@ -113,7 +114,7 @@ class SettingsViewModel
                                 businessName = business.name,
                                 device = device,
                                 linkState = link,
-                                canToggleGcalSync = isOwner || permissions.settings.gcalSync,
+                                canToggleGcalSync = isOwner || permissions.mayRunCalendarSync(),
                                 canManageEventTypes = isOwner || permissions.settings.manageBusiness,
                                 gcalSyncEnabled = settings?.gcalSyncEnabled == true,
                                 gcalNeedsRelink =
@@ -245,8 +246,9 @@ class SettingsViewModel
 
         /** §4.1: enable → bulk push; disable → offer the remove-events option. */
         fun setGcalSyncEnabled(enabled: Boolean) {
-            // Defence in depth (ADR-080): owner / `settings.gcal_sync` only — the UI
-            // hides the toggle, this stops a doomed server write regardless.
+            // Defence in depth (ADR-080): owner, or `settings.gcal_sync` with
+            // `settings.manage_business` (ADR-120: the write is a business_settings row) — the
+            // UI hides the toggle, this stops a doomed server write regardless.
             if (!uiState.value.canToggleGcalSync) return
             val businessId = uiState.value.businessId ?: return
             viewModelScope.launch {
