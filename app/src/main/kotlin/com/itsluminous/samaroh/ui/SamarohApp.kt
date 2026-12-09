@@ -144,16 +144,19 @@ fun SamarohApp(
     val navController = rememberNavController()
     val isOnline by rememberIsOnline()
     val onboardingComplete by viewModel.onboardingComplete.collectAsStateWithLifecycle()
-    val visibleTabsState by viewModel.visibleTabs.collectAsStateWithLifecycle()
+    val navTabsState by viewModel.navTabs.collectAsStateWithLifecycle()
     val syncIndicator by viewModel.syncIndicator.collectAsStateWithLifecycle()
     val signedOut by viewModel.signedOut.collectAsStateWithLifecycle()
     val activityContext = LocalContext.current
 
     // Wait for the DataStore read before choosing the start destination (no flicker).
     val onboarded = onboardingComplete ?: return
-    // Tab-level §3 gate: wait for the first permission recompute too — rendering all
-    // tabs and then dropping one would flash a tab the member cannot view.
-    val visibleTabs = visibleTabsState ?: return
+    // Tab-level §3 gate: wait for the first permission recompute (and the tab choice) too —
+    // rendering all tabs and then dropping one would flash a tab the member cannot view.
+    val navTabs = navTabsState ?: return
+    // Permitted modules: every guard, deep link and explicit destination routes by these
+    // (hidden is not blocked, ADR-119). The bar and every landing use navTabs.shown/landing.
+    val visibleTabs = navTabs.permitted
     val shareContext by viewModel.shareContext.collectAsStateWithLifecycle()
     val shareIntakeHolder = remember(activityContext) { ShellEntryPoints.of(activityContext).shareIntakeHolder() }
     val invoiceShareHolder = remember(activityContext) { ShellEntryPoints.of(activityContext).invoiceShareHolder() }
@@ -168,8 +171,25 @@ fun SamarohApp(
     // Saveable so activity recreation (locale/theme change) keeps the SAME nav graph —
     // a changed startDestination breaks NavController state restoration. The completion
     // navigation (not a graph swap) moves the user on; a process restart re-reads the flag.
-    // Booking hidden (no booking.view) → the first visible tab; no module at all → Menu.
-    val startDestination = rememberSaveable { if (onboarded) NavPermissions.startDestination(visibleTabs) else ONBOARDING_ROUTE }
+    // The member's landing tab (ADR-119: the tab chosen in Settings → Tabs, else the first
+    // shown one); no module at all → Menu.
+    val startDestination = rememberSaveable { if (onboarded) NavPermissions.landingRoute(navTabs) else ONBOARDING_ROUTE }
+    // The graph's start destination once a reset moved the shell onto another landing tab
+    // (business switch, onboarding completion, root Menu): the bar's tab switch pops up to the
+    // start destination, so it must be the tab at the bottom of the back stack or every later
+    // switch would push (the ADR-116 limit). Saveable, so a recreation re-applies it.
+    val graphStartState = rememberSaveable { mutableStateOf(startDestination) }
+
+    /**
+     * Makes [route] the graph's start destination once it is the back stack's only (root)
+     * destination; a no-op otherwise (e.g. onboarding completed over a kept stack, ADR-089),
+     * so the start never points at an entry in the middle of the stack.
+     */
+    fun setGraphStart(route: String) {
+        if (navController.previousBackStackEntry != null) return
+        navController.graph.setStartDestination(route)
+        graphStartState.value = route
+    }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -189,6 +209,8 @@ fun SamarohApp(
             ?.toList()
             .orEmpty()
     val currentTab = NavTabSelection.selectedTab(hierarchyRoutes)
+    val currentTabState = rememberUpdatedState(currentTab)
+    val barTabsState = rememberUpdatedState(navTabs.shown)
     // Re-read on every back-stack change (backStackEntry above is the State that
     // recomposes us): whether the Menu home should offer a back arrow (ADR-087).
     val menuHasParent = backStackEntry != null && navController.previousBackStackEntry != null
@@ -198,14 +220,25 @@ fun SamarohApp(
     val pendingAppLinkState = rememberUpdatedState(pendingAppLink)
     val onAppLinkConsumedState = rememberUpdatedState(onAppLinkConsumed)
     val onboardedState = rememberUpdatedState(onboarded)
-    val visibleTabsNow = rememberUpdatedState(visibleTabs)
+    val navTabsNow = rememberUpdatedState(navTabs)
+    // The tab the Menu was pushed over and whether it was shown then (ADR-119 rule 6): set when
+    // the Menu is opened, forgotten once it leaves the back stack (see menuOnBackStack below).
+    val menuParentTabState = rememberSaveable { mutableStateOf<String?>(null) }
+    val menuParentShownState = rememberSaveable { mutableStateOf(false) }
     // ADR-112: a root Menu (member started with no module) gets a back arrow once a module
-    // appears live — with a single module there is no bar to leave the Menu by.
-    val menuBackState = rememberUpdatedState(NavPermissions.menuBack(menuHasParent, visibleTabs))
+    // appears live — with a single module there is no bar to leave the Menu by. ADR-119: over
+    // a tab that was just hidden, the arrow (and system back) opens the landing tab.
+    val menuBackState =
+        rememberUpdatedState(
+            NavPermissions.menuBack(menuHasParent, navTabs, menuParentTabState.value, menuParentShownState.value),
+        )
     val menuHasBackState = remember { derivedStateOf { menuBackState.value != null } }
+    // A State, not the value: the once-built graph's Menu callbacks read it later (ADR-099).
+    val menuHasParentState = rememberUpdatedState(menuHasParent)
+    val menuBackOpensTabState = remember { derivedStateOf { menuHasParentState.value && menuBackState.value is MenuBack.OpenTab } }
     LaunchedEffect(visibleTabs, currentTab) {
         if (currentTab != null && currentTab !in visibleTabs) {
-            navController.navigate(NavPermissions.startDestination(visibleTabs)) {
+            navController.navigate(NavPermissions.landingRoute(navTabs)) {
                 popUpTo(navController.graph.findStartDestination().id) { saveState = false }
                 launchSingleTop = true
             }
@@ -231,11 +264,38 @@ fun SamarohApp(
         if (navController.currentDestination?.route == CREATE_BUSINESS_ROUTE) {
             navController.popBackStack(CREATE_BUSINESS_ROUTE, inclusive = true)
         }
+        // ADR-119: when the tab at the root of the back stack (the start destination) was
+        // hidden and the target is shown, the switch also pops that root and the target becomes
+        // the start, so back never returns to the hidden tab. The tabs above the root are
+        // popped first, each saved under its own id (a pop up to the root would also file their
+        // state under the root's id, and showing the root again would restore them instead);
+        // any such stale entry for the root is cleared, and the root itself is popped unsaved.
+        val start = navController.graph.findStartDestination().id
+        val root = graphStartState.value
+        val reRoot =
+            NavPermissions.reRootsOnSwitch(
+                root = root,
+                target = route,
+                shown = navTabsNow.value.shown,
+                rootOnBackStack = runCatching { navController.getBackStackEntry(start) }.isSuccess,
+            )
+        if (reRoot) {
+            runCatching { navController.clearBackStack(root) }
+            while (true) {
+                val top = navController.currentBackStackEntry?.destination?.route
+                if (top == null || top == root || top !in NavPermissions.moduleRoutes) break
+                if (!navController.popBackStack(top, inclusive = true, saveState = true)) break
+            }
+        }
         navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            popUpTo(start) {
+                saveState = !reRoot
+                inclusive = reRoot
+            }
             launchSingleTop = true
             restoreState = true
         }
+        if (reRoot) setGraphStart(route)
     }
 
     // ---- Business switcher (ADR-116) ----
@@ -260,6 +320,7 @@ fun SamarohApp(
             popUpTo(0) { inclusive = true }
             launchSingleTop = true
         }
+        setGraphStart(route)
         // Then drop EVERY tab's saved stack, the landing tab's included: a tab can be on the
         // back stack and still hold a saved stack from an earlier tab switch (the tab gate
         // pushes the new first tab fresh while the old one stays saved), and a later
@@ -283,7 +344,8 @@ fun SamarohApp(
                 // started the switch; one for ANOTHER business is routed after this switch.
                 val pendingLink = bookingDeepLinks.pending.value
                 val link = if (pendingLink == null) event.reminder else pendingLink.takeIf { it.businessId == event.businessId }
-                val opensReminder = link != null && BOOKING_ROUTE in event.tabs
+                // A reminder opens Booking even when Booking is hidden from the bar (ADR-119).
+                val opensReminder = link != null && BOOKING_ROUTE in event.tabs.permitted
                 // A reminder for a business whose member cannot view Booking shows nothing (§3).
                 if (link != null && !opensReminder) bookingDeepLinks.consume(link)
                 resetTabsTo(BusinessSwitching.landingRoute(event.tabs, opensReminder))
@@ -379,7 +441,29 @@ fun SamarohApp(
     // The Menu is not a tab (ADR-087): its links PUSH the Menu graph over the current
     // tab, exactly like the kebab, so back returns to where the user was.
     fun openMenu() {
+        val menuOpen = navController.currentDestination?.hierarchy?.any { it.route == MENU_TAB_ROUTE } == true
+        if (!menuOpen) {
+            val parent =
+                navController.currentDestination
+                    ?.hierarchy
+                    ?.mapNotNull { it.route }
+                    ?.toList()
+                    ?.let(NavTabSelection::selectedTab)
+            menuParentTabState.value = parent
+            menuParentShownState.value = parent != null && parent in navTabsNow.value.shown
+        }
         navController.navigate(MENU_TAB_ROUTE) { launchSingleTop = true }
+    }
+
+    /**
+     * The Menu back arrow's [MenuBack.OpenTab] (ADR-112/119): leave the Menu for the landing
+     * tab with the tab switch (which also re-roots when the tab under the Menu was the root and
+     * is hidden now). From a ROOT Menu the tab becomes the only, and so the root, entry.
+     */
+    fun openLandingTab(route: String) {
+        val hasParent = menuHasParentState.value
+        navigateToTab(route)
+        if (!hasParent) setGraphStart(route)
     }
 
     // ADR-089 re-sign-in: the signed-out banner / Sync status / Menu identity row open the
@@ -408,7 +492,11 @@ fun SamarohApp(
             backStackEntry?.let { runCatching { navController.getBackStackEntry(MENU_TAB_ROUTE) }.isSuccess }
         }
     LaunchedEffect(menuOnBackStack) {
-        if (menuOnBackStack == false) helpOriginState.value = null
+        if (menuOnBackStack == false) {
+            helpOriginState.value = null
+            menuParentTabState.value = null
+            menuParentShownState.value = false
+        }
     }
 
     fun openMenuFromKebab() {
@@ -614,8 +702,12 @@ fun SamarohApp(
             // the kebab, and a one-tab bar is noise.
             if (!inOnboarding) {
                 ShellBottomBar(
-                    visibleTabs = visibleTabs,
-                    currentTab = currentTab,
+                    // ADR-119: the tabs the member chose to show (a hidden tab opened by a
+                    // reminder or Show me selects no item). Both are read from States inside
+                    // the slot: a plain captured value did not recompose the bar's
+                    // subcomposition, so the open tab stayed unselected after a cold start.
+                    visibleTabs = barTabsState.value,
+                    currentTab = currentTabState.value,
                     // From inside the Menu the tap pops it first (ADR-087/108).
                     onTabClick = { route -> navigateToTab(route) },
                 )
@@ -666,7 +758,7 @@ fun SamarohApp(
             // feature hosts keep their inner nav stacks and ViewModels. One-shot targets
             // reach the feature graphs as States / holders, never as captured values.
             val graph =
-                rememberStableNavGraph(navController, startDestination) {
+                rememberStableNavGraph(navController, startDestination, graphStartState) {
                     // Help "Show me" targets (ADR-108) reach every feature host as the same
                     // State; each host lands only on the ids it owns and consumes them.
                     val consumeHelpTarget: () -> Unit = { pendingHelpTargetState.value?.let(helpNavigation::consume) }
@@ -705,10 +797,13 @@ fun SamarohApp(
                             // on a ROOT Menu (member started with no module) once a module
                             // appears — opens that module (ADR-112, NavPermissions.menuBack).
                             canGoBack = menuHasBackState,
+                            // System back on the Menu home does what the arrow does when it
+                            // opens the landing tab (ADR-119 rule 6).
+                            interceptSystemBack = menuBackOpensTabState,
                             onBack = {
                                 when (val back = menuBackState.value) {
                                     MenuBack.Pop -> navController.popBackStack()
-                                    is MenuBack.OpenTab -> navigateToTab(back.route)
+                                    is MenuBack.OpenTab -> openLandingTab(back.route)
                                     null -> Unit
                                 }
                             },
@@ -743,12 +838,14 @@ fun SamarohApp(
                         onCreateBusinessBack = { navController.popBackStack() },
                         onOnboardingComplete = {
                             viewModel.completeOnboarding()
-                            // First visible tab (§3): Booking unless the member lacks booking.view;
-                            // no module at all → the Menu (ADR-087). Read LIVE from the State —
-                            // the builder ran once, long before onboarding completes.
-                            navController.navigate(NavPermissions.startDestination(visibleTabsNow.value)) {
+                            // The landing tab (ADR-119; first shown tab by default, §3); no module
+                            // at all → the Menu (ADR-087). Read LIVE from the State — the builder
+                            // ran once, long before onboarding completes.
+                            val landing = NavPermissions.landingRoute(navTabsNow.value)
+                            navController.navigate(landing) {
                                 popUpTo(ONBOARDING_ROUTE) { inclusive = true }
                             }
+                            setGraphStart(landing)
                         },
                         onConnectGoogle = { viewModel.connectGoogle(activityContext) },
                     )

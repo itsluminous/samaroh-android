@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.itsluminous.samaroh.core.auth.PendingInvitation
 import com.itsluminous.samaroh.core.data.navigation.CurrentScreenTracker
 import com.itsluminous.samaroh.core.data.navigation.HelpScreenIds
+import com.itsluminous.samaroh.core.data.navigation.NavTabs
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
 import com.itsluminous.samaroh.core.designsystem.component.ScrollableSheetScaffold
 import com.itsluminous.samaroh.core.i18n.R
@@ -109,12 +110,13 @@ object BusinessSwitching {
     ): Boolean = linkBusinessId != null && linkBusinessId != activeBusinessId && linkBusinessId in usableBusinessIds
 
     /**
-     * The tab the shell resets to after switching to a business whose member can view
-     * [tabs]: the first visible tab (Menu when none). When a reminder for that business is
-     * waiting ([openingReminder]) and Booking is visible, Booking, where the card opens.
+     * The tab the shell resets to after switching to a business with [tabs]: its landing tab
+     * (ADR-119; Menu when nothing is shown). When a reminder for that business is waiting
+     * ([openingReminder]) and Booking is permitted, Booking, where the card opens — even when
+     * Booking is hidden from the bar (hidden is not blocked).
      */
     fun landingRoute(
-        tabs: List<String>,
+        tabs: NavTabs,
         openingReminder: Boolean,
-    ): String = if (openingReminder && BOOKING_ROUTE in tabs) BOOKING_ROUTE else NavPermissions.startDestination(tabs)
+    ): String = if (openingReminder && BOOKING_ROUTE in tabs.permitted) BOOKING_ROUTE else NavPermissions.landingRoute(tabs)
 }

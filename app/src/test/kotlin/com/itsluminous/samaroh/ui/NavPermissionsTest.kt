@@ -2,6 +2,9 @@ package com.itsluminous.samaroh.ui
 
 import com.google.common.truth.Truth.assertThat
 import com.itsluminous.samaroh.core.data.navigation.HelpScreenIds
+import com.itsluminous.samaroh.core.data.navigation.NavModuleIds
+import com.itsluminous.samaroh.core.data.navigation.NavTabs
+import com.itsluminous.samaroh.core.data.navigation.TabChoice
 import com.itsluminous.samaroh.core.model.BookingPermissions
 import com.itsluminous.samaroh.core.model.ExpensesPermissions
 import com.itsluminous.samaroh.core.model.FilesPermissions
@@ -88,20 +91,91 @@ class NavPermissionsTest {
         }
     }
 
+    private fun tabs(
+        permitted: List<String>,
+        choice: TabChoice = TabChoice(),
+    ) = NavTabs.of(permitted, choice)
+
     @Test
     fun `menu back arrow pops when pushed over a tab`() {
-        assertThat(NavPermissions.menuBack(hasParent = true, visibleTabs = listOf(BOOKING_ROUTE))).isEqualTo(MenuBack.Pop)
-        assertThat(NavPermissions.menuBack(hasParent = true, visibleTabs = emptyList())).isEqualTo(MenuBack.Pop)
+        assertThat(NavPermissions.menuBack(hasParent = true, tabs = tabs(listOf(BOOKING_ROUTE)))).isEqualTo(MenuBack.Pop)
+        assertThat(NavPermissions.menuBack(hasParent = true, tabs = tabs(emptyList()))).isEqualTo(MenuBack.Pop)
+        assertThat(
+            NavPermissions.menuBack(
+                hasParent = true,
+                tabs = tabs(NavPermissions.allTabRoutes),
+                parentTab = NOTES_ROUTE,
+                parentWasShown = true,
+            ),
+        ).isEqualTo(MenuBack.Pop)
     }
 
     @Test
     fun `root menu gets no arrow without modules and opens the module once one appears (ADR-112)`() {
-        assertThat(NavPermissions.menuBack(hasParent = false, visibleTabs = emptyList())).isNull()
+        assertThat(NavPermissions.menuBack(hasParent = false, tabs = tabs(emptyList()))).isNull()
         // 0 -> 1 live: no bar to tap, so the arrow is the way out.
-        assertThat(NavPermissions.menuBack(hasParent = false, visibleTabs = listOf(FILES_ROUTE)))
+        assertThat(NavPermissions.menuBack(hasParent = false, tabs = tabs(listOf(FILES_ROUTE))))
             .isEqualTo(MenuBack.OpenTab(FILES_ROUTE))
-        assertThat(NavPermissions.menuBack(hasParent = false, visibleTabs = listOf(EXPENSES_ROUTE, NOTES_ROUTE)))
+        assertThat(NavPermissions.menuBack(hasParent = false, tabs = tabs(listOf(EXPENSES_ROUTE, NOTES_ROUTE))))
             .isEqualTo(MenuBack.OpenTab(EXPENSES_ROUTE))
+        // The chosen landing tab (ADR-119).
+        assertThat(
+            NavPermissions.menuBack(hasParent = false, tabs = tabs(listOf(EXPENSES_ROUTE, NOTES_ROUTE), TabChoice(landing = NOTES_ROUTE))),
+        ).isEqualTo(MenuBack.OpenTab(NOTES_ROUTE))
+    }
+
+    @Test
+    fun `menu back over a tab hidden during this visit opens the landing tab (ADR-119 rule 6)`() {
+        val now = tabs(NavPermissions.allTabRoutes, TabChoice(hidden = setOf(NOTES_ROUTE), landing = EXPENSES_ROUTE))
+        assertThat(NavPermissions.menuBack(hasParent = true, tabs = now, parentTab = NOTES_ROUTE, parentWasShown = true))
+            .isEqualTo(MenuBack.OpenTab(EXPENSES_ROUTE))
+    }
+
+    @Test
+    fun `menu back over a hidden tab opened by Show me or a reminder pops back to it while a bar is shown`() {
+        val now = tabs(NavPermissions.allTabRoutes, TabChoice(hidden = setOf(BOOKING_ROUTE)))
+        assertThat(NavPermissions.menuBack(hasParent = true, tabs = now, parentTab = BOOKING_ROUTE, parentWasShown = false))
+            .isEqualTo(MenuBack.Pop)
+    }
+
+    @Test
+    fun `menu back over a hidden tab with one tab shown opens that tab (no bar to leave by)`() {
+        val one = tabs(NavPermissions.allTabRoutes, TabChoice(hidden = setOf(BOOKING_ROUTE, INVENTORY_ROUTE, NOTES_ROUTE, FILES_ROUTE)))
+        assertThat(NavPermissions.menuBack(hasParent = true, tabs = one, parentTab = BOOKING_ROUTE, parentWasShown = false))
+            .isEqualTo(MenuBack.OpenTab(EXPENSES_ROUTE))
+        // Over the single shown tab itself: pop.
+        assertThat(NavPermissions.menuBack(hasParent = true, tabs = one, parentTab = EXPENSES_ROUTE, parentWasShown = true))
+            .isEqualTo(MenuBack.Pop)
+    }
+
+    @Test
+    fun `landing route is the chosen tab, else the first shown, else the Menu`() {
+        assertThat(NavPermissions.landingRoute(tabs(NavPermissions.allTabRoutes, TabChoice(landing = FILES_ROUTE)))).isEqualTo(FILES_ROUTE)
+        assertThat(
+            NavPermissions.landingRoute(tabs(NavPermissions.allTabRoutes, TabChoice(hidden = setOf(BOOKING_ROUTE)))),
+        ).isEqualTo(EXPENSES_ROUTE)
+        assertThat(NavPermissions.landingRoute(tabs(emptyList()))).isEqualTo(MENU_TAB_ROUTE)
+    }
+
+    @Test
+    fun `a switch re-roots only away from a hidden root onto a shown tab (ADR-119)`() {
+        val shown = listOf(EXPENSES_ROUTE, NOTES_ROUTE)
+        assertThat(NavPermissions.reRootsOnSwitch(BOOKING_ROUTE, EXPENSES_ROUTE, shown, rootOnBackStack = true)).isTrue()
+        // Root shown: the plain switch.
+        assertThat(NavPermissions.reRootsOnSwitch(EXPENSES_ROUTE, NOTES_ROUTE, shown, rootOnBackStack = true)).isFalse()
+        // Target hidden (a reminder or Show me to a hidden tab): plain switch, no re-root.
+        assertThat(NavPermissions.reRootsOnSwitch(BOOKING_ROUTE, INVENTORY_ROUTE, shown, rootOnBackStack = true)).isFalse()
+        // The target is the root itself.
+        assertThat(NavPermissions.reRootsOnSwitch(BOOKING_ROUTE, BOOKING_ROUTE, shown + BOOKING_ROUTE, rootOnBackStack = true)).isFalse()
+        // The start is not on the back stack (after a re-sign-in over a kept stack).
+        assertThat(NavPermissions.reRootsOnSwitch(BOOKING_ROUTE, EXPENSES_ROUTE, shown, rootOnBackStack = false)).isFalse()
+        // The root is the Menu (no module): never a re-root here (the root Menu has its own path).
+        assertThat(NavPermissions.reRootsOnSwitch(MENU_TAB_ROUTE, EXPENSES_ROUTE, shown, rootOnBackStack = true)).isFalse()
+    }
+
+    @Test
+    fun `module routes are the shared module ids (ADR-119 stores them)`() {
+        assertThat(NavPermissions.moduleRoutes).isEqualTo(NavModuleIds.all)
     }
 
     @Test

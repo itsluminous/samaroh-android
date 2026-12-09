@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -62,8 +63,11 @@ fun SettingsScreen(
     onOpenSyncStatus: () -> Unit,
     onOpenBusinessProfile: () -> Unit,
     onOpenEventTypes: () -> Unit,
+    onOpenTabs: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
+    tabsViewModel: TabsViewModel = hiltViewModel(),
 ) {
+    val tabs by tabsViewModel.uiState.collectAsStateWithLifecycle()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val messageDetail by viewModel.messageDetail.collectAsStateWithLifecycle()
@@ -121,6 +125,13 @@ fun SettingsScreen(
             },
         )
         HorizontalDivider()
+
+        // Tabs (ADR-119): which tabs the bar shows and where the app opens, per business on
+        // this device; only with two or more modules to choose from.
+        if (tabs.available) {
+            TabsSettingsRow(state = tabs, onClick = onOpenTabs)
+            HorizontalDivider()
+        }
 
         // Booking reminders (§4.4) — details on their own screen.
         ListItem(
@@ -472,6 +483,34 @@ private fun SettingsSectionHeader(
         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
     )
 }
+
+/** The Settings → Tabs row: "3 of 4 shown · opens on Expenses" (or "1 of 4 shown"). */
+@Composable
+fun TabsSettingsRow(
+    state: TabsUiState,
+    onClick: () -> Unit,
+) {
+    val landing = state.landing
+    val summary =
+        if (state.shown.size >= 2 && landing != null) {
+            stringResource(
+                R.string.settings_tabs_summary,
+                state.shown.size.toString(),
+                state.permitted.size.toString(),
+                stringResource(moduleLabelRes(landing)),
+            )
+        } else {
+            stringResource(R.string.settings_tabs_summary_single, state.permitted.size.toString())
+        }
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.settings_tabs_title)) },
+        supportingContent = { Text(summary) },
+        modifier = Modifier.clickable(onClick = onClick).testTag(SETTINGS_TABS_ROW_TAG),
+    )
+}
+
+/** Test tag of the Settings → Tabs row. */
+const val SETTINGS_TABS_ROW_TAG = "settings_tabs_row"
 
 @Composable
 private fun ThemeChip(

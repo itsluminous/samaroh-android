@@ -60,12 +60,14 @@ object MenuSearch {
         query: String,
         isOwner: Boolean,
         isSignedIn: Boolean,
+        tabChoiceAvailable: Boolean = false,
     ): List<ResolvedMenuSearchEntry> {
         val tokens = normalize(query).split(WHITESPACE).filter(String::isNotEmpty)
         if (tokens.isEmpty()) return emptyList()
         return entries.filter { resolved ->
             (!resolved.entry.ownerOnly || isOwner) &&
                 (!resolved.entry.requiresSignedIn || isSignedIn) &&
+                (!resolved.entry.requiresTabChoice || tabChoiceAvailable) &&
                 tokens.all { token -> resolved.haystack.any { it.contains(token) } }
         }
     }

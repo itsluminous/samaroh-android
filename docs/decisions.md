@@ -5615,3 +5615,100 @@ with its discard action; other entities keep syncing.
 **Guide** (ADR-108): members show as Invited until they tap Accept & join; the Restore
 access step is web-only; Join the business you were invited to keeps its Android fork step
 and gains web steps (Your invitations after sign-in; Not now). `HelpGuideContractTest` and `HelpCatalogTest` hold unchanged.
+
+## ADR-119 — Tab choice: hide tabs and pick the landing tab, per business, on the device (2026-12-09)
+
+**Status:** accepted (kupraki: "Some users may not want all tabs for their business. In
+settings, please add one option for user to toggle which options they want to see, and it
+should be configurable per business. No need to save this setting in any database, it can be
+saved in device (android or web). User should also be able to set the default landing tab when
+they have multiple tabs enabled. And if user has only one tab enabled, then hide the bottom
+toolbar."; design: kupraki picked "Option B without the preview"). Contract: samaroh-shared
+`7ea3a84`, `docs/files-tab-design.md` D15 amendment and §6 "Tab choice" (rules 1-8, D4-D6);
+submodule bumped to it. The web ships the same contract in its own step. No
+`core:model`/`core:database`/repository-interface change, no Room schema bump, no Supabase
+change, no new dependency. Additive in `core:data`: `navigation/NavTabs.kt`
+(`NavModuleIds`, `TabChoice`, `NavTabs`, `TabChoiceRules`) and
+`settings/TabPreferencesStore` (+ `DataStoreTabPreferencesStore`, bound in `DataModule` and
+`@IntoSet` as a `SessionScopedStore`; `DataModule` is not replaced in the e2e graph, so
+`TestAuthModule`/`TestSyncModule` are unchanged). `core:auth` gains `NavTabsSource`, a plain
+`@Inject` class (no binding).
+
+**Decision.**
+1. **Model and storage.** Per business id the device stores the HIDDEN module ids and an
+   optional landing id in the settings DataStore: `nav_tabs.<businessId>.hidden` (string
+   set) and `nav_tabs.<businessId>.landing` (string). `shown = permitted − hidden`, all of
+   `permitted` when that is empty; landing = the stored one if shown, else the first shown,
+   else the Menu. Wiped at sign-out with every other `nav_tabs.` key (ADR-040); a session that
+   lapses without a sign-out keeps it (shared D4). A device-local / lost-session owner-mode
+   shell applies the active business's choice too; with no business there is none.
+2. **One source.** `NavTabsSource.tabs(userId, business)` combines permissions (unchanged
+   owner/view rule, now `NavModuleIds.permitted`, which `NavPermissions.visibleTabRoutes`
+   delegates to) with the store. `MainViewModel.navTabs` (replaces `visibleTabs`) and the
+   Tabs page read it, so the bar, every landing and the page agree.
+3. **Shell.** The bar renders `shown` (0/1/2+ rules of ADR-087/112 apply to it: one shown →
+   no bar, Menu back arrow). `permitted` keeps every guard and explicit destination: the tab
+   gate, booking reminders (also a business switch for a reminder), Record expense, Help Show
+   me, App Links and the share chooser. A hidden tab opened that way shows with no bar item.
+   Landing (`NavPermissions.landingRoute`) is applied at all five call sites: the cold-start
+   start destination, the tab gate, the business switch (`BusinessSwitching.landingRoute`, a
+   reminder still lands on Booking when permitted), onboarding completion and the root Menu's
+   back arrow.
+4. **Start destination follows the landing** (closes most of ADR-116's known limit). The
+   cold-start graph starts on the landing tab, and every reset that leaves one tab on the back
+   stack (business switch, onboarding completion, root Menu → tab, the re-root in 5) makes it
+   the graph's start destination (`NavGraph.setStartDestination`, only when that tab is the
+   stack's only entry; kept in saved state and re-applied when a recreation rebuilds the
+   graph), so the bar's tab switch pops back to it instead of pushing.
+5. **Menu back (shared D6).** The shell records the tab the Menu was pushed over and whether
+   it was shown then. The Menu home's arrow (and system back there) opens the landing instead
+   of popping only when that tab was shown and is hidden now, or is not shown while at most one
+   tab is; otherwise it pops (Show me and reminders keep their place). Whenever the tab at the
+   root of the back stack is hidden, the next switch to a shown tab (bar, Menu back, any
+   holder; `NavPermissions.reRootsOnSwitch`) pops that root too and makes the target the start
+   destination, so back never returns to the hidden tab. The tabs above the root are popped
+   one by one, each saved under its own id, any saved state filed under the root's id is
+   cleared, and the root is popped unsaved: a non-inclusive pop up to the root also files the
+   popped tabs' state under the root's id (navigation's start-destination rule), so showing
+   the root again would have restored another tab (found in review, e2e `TabChoiceReRoot*`).
+   The bar reads the shown tabs and the selected tab from States inside its Scaffold slot.
+   With the values captured by the slot lambda, the bar on device kept the first
+   composition's `currentTab` (null), so the open tab showed unselected after a cold start;
+   why the slot did not recompose was not established.
+6. **UI** (`feature:menu`). Settings → Tabs row after Theme, present only with 2+ permitted
+   modules: `settings.tabs.title` + `settings.tabs.summary` ("3 of 4 shown · opens on
+   Expenses") or `summary_single`. It opens `menu_settings_tabs` (`TabsScreen`, Menu
+   scaffold): `scope_device` line, `show_title` checkboxes for permitted modules only (bar
+   labels and icons; last ticked disabled + `min_one`), `locked_hint` when some module is not
+   permitted, then the `landing_title` radio list of shown tabs, replaced by `single_note`
+   with one shown. No preview block. Menu search lists Tabs only when the row exists. A tick or a pick writes at once through
+   `TabChoiceRules` inside the store's transaction (rule 3: a save never adds to a stale set,
+   entries for unlisted modules are kept, unknown ids dropped). Accessible names
+   `show_a11y`/`landing_a11y`. With fewer than two permitted modules the page closes itself.
+7. **Help.** `HelpDeepLinkIds.MENU_SETTINGS_TABS` (`menu/settings/tabs`) lands on Tabs over
+   Settings; the page reports the `settings` screen id. Menu search gains a Tabs entry (opened
+   over Settings too). The guide task `settings.choose_tabs` ships in the shared commit.
+
+**Tests.** Feature, not a defect: no red-first test. Unit: `TabChoiceRulesTest` (shown =
+permitted − hidden, empty → all, gained module default-on, landing fallback, min one, stale
+fallback untick sticks, unlisted kept, unknown dropped, hiding the landing clears it),
+`TabPreferencesStoreTest` (keys, per business, sign-out wipe keeps device settings),
+`TabsViewModelTest` (lists permitted only, per business, last locked, permission change live,
+not offered below two), `NavPermissionsTest` (landing route, D6 matrix, module ids),
+`BusinessSwitchingTest`/`MainViewModelSwitchTest` (switch applies the new business's choice,
+reminder opens hidden Booking, Settings change reaches the shell live), Robolectric
+`TabsScreenContentTest` (summary, summary_single, scope line, locked hint, lock, single note,
+a11y names). e2e: `TabChoice*Test` (en/hi/hi-Latn: hide Inventory + land on Expenses →
+relaunch opens Expenses, back from another tab returns there, the open tab is selected; one
+tab → lock, note, no bar), `TabChoiceMenuBack*Test` (en/hi: Menu back and a bar tap away from
+a hidden root), `TabChoiceReRoot*Test` (en/hi), `TabChoiceHiddenBookingReminder*Test` (en/hi),
+`StableNavGraphStartTest`, `NavTabsSourceTest`. Mutation runs: forcing no re-root fails both
+Menu-back tests; a single pop up to the root fails `TabChoiceReRoot`.
+Known limits: a re-root drops the hidden root's own saved place (it is hidden). A switch to a
+hidden target (a reminder, Show me) is a plain switch, so a hidden root stays below it until
+the next switch to a shown tab. The re-root relies on `NavController.clearBackStack` and the
+start-destination filing of saved state (navigation 2.8.5); both orders are e2e-covered
+(`TabChoiceReRoot*`: removing the clear or the per-tab pops fails it). During cold start, before the session is read, the owner-mode default
+(every module) applies, as before this change; a stored landing then picks which tab shows
+first until the tab gate moves an unpermitted one (pre-existing window, feature gates still
+hide the data).

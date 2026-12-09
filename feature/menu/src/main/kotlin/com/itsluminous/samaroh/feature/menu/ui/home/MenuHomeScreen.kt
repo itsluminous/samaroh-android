@@ -45,6 +45,7 @@ import com.itsluminous.samaroh.feature.menu.ui.search.MenuSearch
 import com.itsluminous.samaroh.feature.menu.ui.search.MenuSearchIndex
 import com.itsluminous.samaroh.feature.menu.ui.search.MenuSearchTarget
 import com.itsluminous.samaroh.feature.menu.ui.search.ResolvedMenuSearchEntry
+import com.itsluminous.samaroh.feature.menu.ui.settings.TabsViewModel
 
 /**
  * Menu home (§4.4, reached from the title-bar kebab since ADR-087): search bar over
@@ -63,8 +64,10 @@ fun MenuHomeScreen(
     onSignedOut: () -> Unit = {},
     onSignIn: () -> Unit = {},
     viewModel: MenuHomeViewModel = hiltViewModel(),
+    tabsViewModel: TabsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val tabs by tabsViewModel.uiState.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
     // Static index resolved once (both locales — ADR-075); filtering is per-keystroke.
@@ -134,6 +137,7 @@ fun MenuHomeScreen(
                     query = query,
                     isOwner = state.isOwner,
                     isSignedIn = state.signedInEmail != null,
+                    tabChoiceAvailable = tabs.available,
                 )
             if (results.isEmpty()) {
                 Text(

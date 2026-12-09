@@ -8,7 +8,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.itsluminous.samaroh.core.auth.NavTabsSource
 import com.itsluminous.samaroh.core.auth.PermissionGuard
+import com.itsluminous.samaroh.core.data.navigation.NavTabs
 import com.itsluminous.samaroh.core.data.repository.BookingRepository
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
@@ -18,14 +20,12 @@ import com.itsluminous.samaroh.core.data.settings.SettingsDataStore
 import com.itsluminous.samaroh.core.data.sync.SyncAuthState
 import com.itsluminous.samaroh.core.data.sync.SyncStatus
 import com.itsluminous.samaroh.core.google.auth.GoogleAccountLinker
-import com.itsluminous.samaroh.core.model.Business
 import com.itsluminous.samaroh.core.model.MemberPermissions
 import com.itsluminous.samaroh.feature.booking.reminders.BookingDeepLink
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -67,11 +67,11 @@ sealed interface BusinessSwitchEvent {
     /** The reminder that asked for the switch, or null when the user picked the business. */
     val reminder: BookingDeepLink?
 
-    /** [businessId] is now active; its member sees [tabs]. The shell resets the tabs and confirms. */
+    /** [businessId] is now active with [tabs] (ADR-119). The shell resets onto its landing and confirms. */
     data class Switched(
         override val businessId: String,
         val businessName: String,
-        val tabs: List<String>,
+        val tabs: NavTabs,
         override val reminder: BookingDeepLink? = null,
         /** False when the active business changed by itself (see [MainViewModel.adoptActiveBusiness]): no snackbar. */
         val announce: Boolean = true,
@@ -125,6 +125,7 @@ class MainViewModel
         private val currentUserProvider: CurrentUserProvider,
         private val businessSelector: ActiveBusinessSelector,
         private val bookingRepository: BookingRepository,
+        private val navTabsSource: NavTabsSource,
     ) : ViewModel() {
         /** Null while the DataStore read is in flight — the shell waits before routing. */
         val onboardingComplete: StateFlow<Boolean?> =
@@ -133,35 +134,22 @@ class MainViewModel
                 .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
         /**
-         * Bottom-nav tabs visible to the current member (§3 tab-level gate): modules
-         * without `view` disappear from the bar; Menu always stays. Null until the first
-         * recompute (the shell waits — no flash of tabs that then vanish). Signed-out or
-         * pre-onboarding keeps the owner-mode default (all tabs). Reactive: a permission
-         * change pulled by sync recomputes the list and drops/restores tabs live.
+         * The current member's tabs (ADR-119): [NavTabs.permitted] by permissions (§3 tab-level
+         * gate; guards, deep links and explicit destinations use it), [NavTabs.shown] after
+         * the device's tab choice for the active business (the bar), [NavTabs.landing] (where
+         * the shell lands). Null until the first recompute (the shell waits — no flash of tabs
+         * that then vanish). Signed-out or pre-onboarding keeps the owner-mode default (all
+         * tabs). Reactive: a permission change pulled by sync, or a change in Settings → Tabs,
+         * recomputes it live.
          */
         @OptIn(ExperimentalCoroutinesApi::class)
-        val visibleTabs: StateFlow<List<String>?> =
+        val navTabs: StateFlow<NavTabs?> =
             combine(
                 currentUserProvider.currentUserId,
                 activeBusinessProvider.activeBusiness,
             ) { userId, business -> userId to business }
-                .flatMapLatest { (userId, business) -> tabsFor(userId, business) }
+                .flatMapLatest { (userId, business) -> navTabsSource.tabs(userId, business) }
                 .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-        private fun tabsFor(
-            userId: String?,
-            business: Business?,
-        ): Flow<List<String>> =
-            when {
-                userId == null || business == null -> flowOf(NavPermissions.allTabRoutes)
-                else ->
-                    combine(
-                        permissionGuard.permissions(business.id),
-                        permissionGuard.isOwner(business.id),
-                    ) { permissions, isOwner ->
-                        NavPermissions.visibleTabRoutes(isOwner, permissions)
-                    }
-            }
 
         /** The businesses this account may open (ADR-113 usable set, default order) — the switcher list. */
         val businessChoices: StateFlow<List<BusinessChoice>> =
@@ -256,7 +244,7 @@ class MainViewModel
             val business =
                 withTimeoutOrNull(SWITCH_TIMEOUT_MS) { activeBusinessProvider.activeBusiness.first { it?.id == businessId } }
                     ?: return refused
-            val tabs = tabsFor(currentUserProvider.currentUserId.first(), business).first()
+            val tabs = navTabsSource.tabs(currentUserProvider.currentUserId.first(), business).first()
             return BusinessSwitchEvent.Switched(businessId, business.name, tabs, reminder)
         }
 
@@ -275,7 +263,7 @@ class MainViewModel
                     val event =
                         try {
                             activeBusinessProvider.activeBusiness.first()?.let { business ->
-                                val tabs = tabsFor(currentUserProvider.currentUserId.first(), business).first()
+                                val tabs = navTabsSource.tabs(currentUserProvider.currentUserId.first(), business).first()
                                 BusinessSwitchEvent.Switched(business.id, business.name, tabs, announce = false)
                             }
                         } catch (cancelled: CancellationException) {

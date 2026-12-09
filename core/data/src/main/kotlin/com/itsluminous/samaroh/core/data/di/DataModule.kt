@@ -22,6 +22,8 @@ import com.itsluminous.samaroh.core.data.session.SessionScopedStore
 import com.itsluminous.samaroh.core.data.session.SignOutCleaner
 import com.itsluminous.samaroh.core.data.settings.ActiveBusinessSelectionStore
 import com.itsluminous.samaroh.core.data.settings.DataStoreActiveBusinessSelectionStore
+import com.itsluminous.samaroh.core.data.settings.DataStoreTabPreferencesStore
+import com.itsluminous.samaroh.core.data.settings.TabPreferencesStore
 import com.itsluminous.samaroh.core.data.sync.LocalMutationListener
 import dagger.Binds
 import dagger.Module
@@ -70,6 +72,14 @@ abstract class DataModule {
     @Binds
     @IntoSet
     abstract fun bindActiveBusinessSessionScopedStore(impl: DataStoreActiveBusinessSelectionStore): SessionScopedStore
+
+    /** Per-business tab choice, device only (ADR-119). */
+    @Binds abstract fun bindTabPreferencesStore(impl: DataStoreTabPreferencesStore): TabPreferencesStore
+
+    /** The tab choice is wiped at sign-out (ADR-040, ADR-119). */
+    @Binds
+    @IntoSet
+    abstract fun bindTabPreferencesSessionScopedStore(impl: DataStoreTabPreferencesStore): SessionScopedStore
 
     /** Modules contribute [LocalMutationListener]s via `@IntoSet`; valid when none do (ADR-046). */
     @Multibinds abstract fun localMutationListeners(): Set<LocalMutationListener>

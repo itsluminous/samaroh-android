@@ -11,6 +11,9 @@ enum class MenuScreenTarget {
     SYNC_STATUS,
     BUSINESS_PROFILE,
     EVENT_TYPES,
+
+    /** Settings → Tabs (ADR-119). */
+    TABS,
     MEMBERS,
     ABOUT,
 
@@ -56,6 +59,8 @@ data class MenuSearchEntry(
     val ownerOnly: Boolean = false,
     /** Sign-out only exists with a signed-in session. */
     val requiresSignedIn: Boolean = false,
+    /** Settings → Tabs only exists with two or more modules to choose from (ADR-119). */
+    val requiresTabChoice: Boolean = false,
 )
 
 /**
@@ -176,6 +181,14 @@ object MenuSearchIndex {
                         R.string.settings_theme_light,
                         R.string.settings_theme_dark,
                     ),
+            ),
+            MenuSearchEntry(
+                id = "tabs",
+                titleRes = R.string.settings_tabs_title,
+                contextRes = R.string.settings_title,
+                target = MenuSearchTarget.Screen(MenuScreenTarget.TABS),
+                keywordRes = listOf(R.string.settings_tabs_show_title, R.string.settings_tabs_landing_title),
+                requiresTabChoice = true,
             ),
             MenuSearchEntry(
                 id = "dynamic_color",

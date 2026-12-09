@@ -1,6 +1,8 @@
 package com.itsluminous.samaroh.ui
 
 import com.itsluminous.samaroh.core.data.navigation.HelpScreenIds
+import com.itsluminous.samaroh.core.data.navigation.NavModuleIds
+import com.itsluminous.samaroh.core.data.navigation.NavTabs
 import com.itsluminous.samaroh.core.model.MemberPermissions
 import com.itsluminous.samaroh.feature.booking.BOOKING_ROUTE
 import com.itsluminous.samaroh.feature.expenses.EXPENSES_ROUTE
@@ -48,23 +50,36 @@ object NavPermissions {
     fun visibleTabRoutes(
         isOwner: Boolean,
         permissions: MemberPermissions,
-    ): List<String> =
-        buildList {
-            if (isOwner || permissions.booking.view) add(BOOKING_ROUTE)
-            if (isOwner || permissions.expenses.view) add(EXPENSES_ROUTE)
-            if (isOwner || permissions.inventory.view) add(INVENTORY_ROUTE)
-            if (isOwner || permissions.notes.view) add(NOTES_ROUTE)
-            if (isOwner || permissions.files.view) add(FILES_ROUTE)
-        }
+    ): List<String> = NavModuleIds.permitted(isOwner, permissions)
 
     /** The first visible tab, or the Menu graph when the member can view no module. */
     fun startDestination(visibleTabs: List<String>): String = visibleTabs.firstOrNull() ?: MENU_TAB_ROUTE
+
+    /**
+     * Where the shell lands (ADR-119 rule 5): the member's landing tab for this business, or
+     * the Menu when no module is shown. App start, sign-in/onboarding, a business switch and
+     * the tab gate all land here.
+     */
+    fun landingRoute(tabs: NavTabs): String = tabs.landing ?: MENU_TAB_ROUTE
 
     /**
      * Whether the bottom bar renders at all: only with at least [MIN_BAR_TABS] tabs. Zero
      * tabs (start on the Menu) and one tab (start on that module, ADR-112) get no bar.
      */
     fun showsBottomBar(visibleTabs: List<String>): Boolean = visibleTabs.size >= MIN_BAR_TABS
+
+    /**
+     * Whether a tab switch to [target] also re-roots the back stack (ADR-119): the [root] (the
+     * graph's start destination) is a module that is no longer [shown], the target is shown
+     * and is not the root, and the root is on the back stack. Then back can never return to
+     * the hidden tab, and the target becomes the start destination.
+     */
+    fun reRootsOnSwitch(
+        root: String,
+        target: String,
+        shown: List<String>,
+        rootOnBackStack: Boolean,
+    ): Boolean = root != target && root in moduleRoutes && root !in shown && target in shown && rootOnBackStack
 
     /**
      * Whether the title-bar kebab (opens the Menu) renders for a destination whose
@@ -82,20 +97,29 @@ object NavPermissions {
 
     /**
      * What the Menu home's back arrow does, or null for no arrow. [hasParent]: the Menu was
-     * pushed over a tab (the kebab) → pop it. Otherwise the Menu is the ROOT (the member
-     * started with no module): once [visibleTabs] gains a module live, the arrow opens it —
-     * with exactly one module there is no bar to tap (ADR-112), so without this the member
-     * would be stranded on the Menu.
+     * pushed over a tab (the kebab) → pop it, except in the two cases of the shared rule
+     * §6 "Tab choice" 6 (ADR-119), where it opens the landing tab instead: the tab under the
+     * Menu ([parentTab]) was shown when the Menu opened ([parentWasShown]) and is hidden now
+     * (it was turned off in Settings → Tabs during this visit), or it is not shown and at most
+     * one tab is (no bar to leave it by). Otherwise popping keeps the member's place, so Help
+     * "Show me" and reminders that opened a hidden tab return there. Without a parent the
+     * Menu is the ROOT (the member started with no module): once a module is shown live, the
+     * arrow opens the landing tab — with one module there is no bar to tap (ADR-112).
      */
     fun menuBack(
         hasParent: Boolean,
-        visibleTabs: List<String>,
-    ): MenuBack? =
-        when {
-            hasParent -> MenuBack.Pop
-            visibleTabs.isNotEmpty() -> MenuBack.OpenTab(startDestination(visibleTabs))
-            else -> null
+        tabs: NavTabs,
+        parentTab: String? = null,
+        parentWasShown: Boolean = false,
+    ): MenuBack? {
+        val landing = tabs.landing
+        return when {
+            !hasParent -> landing?.let { MenuBack.OpenTab(it) }
+            landing == null || parentTab == null || parentTab in tabs.shown -> MenuBack.Pop
+            parentWasShown || tabs.shown.size <= 1 -> MenuBack.OpenTab(landing)
+            else -> MenuBack.Pop
         }
+    }
 }
 
 /** The Menu home back arrow's action ([NavPermissions.menuBack]). */
@@ -103,7 +127,7 @@ sealed interface MenuBack {
     /** The Menu sits over a tab: pop back to it. */
     data object Pop : MenuBack
 
-    /** The Menu is the root: switch to [route] (the member's first visible module). */
+    /** Switch to [route], the member's landing tab (ADR-119). */
     data class OpenTab(
         val route: String,
     ) : MenuBack

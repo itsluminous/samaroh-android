@@ -36,6 +36,10 @@ import javax.inject.Singleton
  *   remembered user scope — cleared on sign-out)
  * - `active_business_id` ([ActiveBusinessSelectionStore], ADR-113): the remembered active
  *   business; written by the switcher, read by the session provider, wiped on sign-out
+ * - `nav_tabs.<businessId>.hidden` (string set of module ids) and
+ *   `nav_tabs.<businessId>.landing` (module id) ([TabPreferencesStore], ADR-119): the
+ *   member's tab choice per business; written by menu Settings → Tabs, read by the `:app`
+ *   shell; device-only, wiped on sign-out
  */
 @Qualifier
 @Retention(AnnotationRetention.BINARY)

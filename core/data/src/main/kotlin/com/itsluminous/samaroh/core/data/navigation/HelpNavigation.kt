@@ -95,6 +95,9 @@ object HelpDeepLinkIds {
     const val MENU_SETTINGS_SYNC = "menu/settings/sync"
     const val MENU_SETTINGS_BUSINESS = "menu/settings/business"
     const val MENU_SETTINGS_EVENT_TYPES = "menu/settings/event_types"
+
+    /** Settings → Tabs (ADR-119). */
+    const val MENU_SETTINGS_TABS = "menu/settings/tabs"
     const val MENU_SETTINGS_REMINDERS = "menu/settings/reminders"
     const val MENU_MEMBERS = "menu/members"
     const val MENU_ABOUT = "menu/about"
@@ -122,6 +125,7 @@ object HelpDeepLinkIds {
             MENU_SETTINGS_SYNC,
             MENU_SETTINGS_BUSINESS,
             MENU_SETTINGS_EVENT_TYPES,
+            MENU_SETTINGS_TABS,
             MENU_SETTINGS_REMINDERS,
             MENU_MEMBERS,
             MENU_ABOUT,
@@ -148,6 +152,7 @@ object HelpDeepLinkIds {
             MENU_SETTINGS_SYNC,
             MENU_SETTINGS_BUSINESS,
             MENU_SETTINGS_EVENT_TYPES,
+            MENU_SETTINGS_TABS,
             MENU_SETTINGS_REMINDERS,
             MENU_MEMBERS,
             MENU_ABOUT,

@@ -4,12 +4,15 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import com.google.common.truth.Truth.assertThat
+import com.itsluminous.samaroh.core.auth.NavTabsSource
 import com.itsluminous.samaroh.core.auth.PermissionGuard
+import com.itsluminous.samaroh.core.data.navigation.TabChoice
 import com.itsluminous.samaroh.core.data.repository.BookingRepository
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessProvider
 import com.itsluminous.samaroh.core.data.session.ActiveBusinessSelector
 import com.itsluminous.samaroh.core.data.session.BusinessChoice
 import com.itsluminous.samaroh.core.data.session.CurrentUserProvider
+import com.itsluminous.samaroh.core.data.settings.TabPreferencesStore
 import com.itsluminous.samaroh.core.data.sync.SyncAuthState
 import com.itsluminous.samaroh.core.model.Booking
 import com.itsluminous.samaroh.core.model.Business
@@ -20,6 +23,8 @@ import com.itsluminous.samaroh.core.testing.MainDispatcherRule
 import com.itsluminous.samaroh.feature.booking.BOOKING_ROUTE
 import com.itsluminous.samaroh.feature.booking.reminders.BookingDeepLink
 import com.itsluminous.samaroh.feature.expenses.EXPENSES_ROUTE
+import com.itsluminous.samaroh.feature.inventory.INVENTORY_ROUTE
+import com.itsluminous.samaroh.feature.notes.NOTES_ROUTE
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -69,6 +74,20 @@ class MainViewModelSwitchTest {
             }
         }
 
+    /** The device's tab choice per business (ADR-119). */
+    private val choices = MutableStateFlow<Map<String, TabChoice>>(emptyMap())
+    private val tabChoices =
+        object : TabPreferencesStore {
+            override fun choice(businessId: String): Flow<TabChoice> = choices.map { it[businessId] ?: TabChoice() }
+
+            override suspend fun update(
+                businessId: String,
+                transform: (TabChoice) -> TabChoice,
+            ) {
+                choices.value = choices.value + (businessId to transform(choices.value[businessId] ?: TabChoice()))
+            }
+        }
+
     private fun viewModel() =
         MainViewModel(
             settings = FakePreferencesStore,
@@ -85,6 +104,7 @@ class MainViewModelSwitchTest {
                 },
             businessSelector = selector,
             bookingRepository = bookingRepository(),
+            navTabsSource = NavTabsSource(guard, tabChoices),
         )
 
     @Test
@@ -97,13 +117,44 @@ class MainViewModelSwitchTest {
             assertThat(selections).containsExactly(zeta.id)
             assertThat(event.businessName).isEqualTo("Zeta Hall")
             // The NEW business's tabs, so the shell lands on its first visible tab.
-            assertThat(event.tabs).containsExactly(EXPENSES_ROUTE)
+            assertThat(event.tabs.permitted).containsExactly(EXPENSES_ROUTE)
             assertThat(BusinessSwitching.landingRoute(event.tabs, openingReminder = false)).isEqualTo(EXPENSES_ROUTE)
             // Reminder routing is held until the shell applied the reset.
             assertThat(vm.switchInFlight.value).isTrue()
             vm.switchApplied(event)
             assertThat(vm.pendingSwitch.value).isNull()
             assertThat(vm.switchInFlight.first { !it }).isFalse()
+        }
+
+    @Test
+    fun `a switch applies the new business's own tab choice and leaves the old one alone`() =
+        runTest {
+            // Alpha (owned) hides Booking and opens on Inventory; Zeta has no choice.
+            choices.value = mapOf(alpha.id to TabChoice(hidden = setOf(BOOKING_ROUTE), landing = INVENTORY_ROUTE))
+            val vm = viewModel()
+            val alphaTabs = vm.navTabs.first { it != null }!!
+            assertThat(alphaTabs.shown).doesNotContain(BOOKING_ROUTE)
+            assertThat(alphaTabs.permitted).contains(BOOKING_ROUTE)
+            assertThat(NavPermissions.landingRoute(alphaTabs)).isEqualTo(INVENTORY_ROUTE)
+
+            vm.switchBusiness(zeta.id)
+            val event = vm.pendingSwitch.first { it != null } as BusinessSwitchEvent.Switched
+            assertThat(event.tabs.shown).containsExactly(EXPENSES_ROUTE)
+            assertThat(BusinessSwitching.landingRoute(event.tabs, openingReminder = false)).isEqualTo(EXPENSES_ROUTE)
+            assertThat(vm.navTabs.first { it?.permitted == listOf(EXPENSES_ROUTE) }!!.landing).isEqualTo(EXPENSES_ROUTE)
+            // Alpha keeps its own choice for when it is opened again.
+            assertThat(choices.value[alpha.id]).isEqualTo(TabChoice(hidden = setOf(BOOKING_ROUTE), landing = INVENTORY_ROUTE))
+        }
+
+    @Test
+    fun `a change in Settings - Tabs reaches the shell live`() =
+        runTest {
+            val vm = viewModel()
+            assertThat(vm.navTabs.first { it != null }!!.shown).contains(NOTES_ROUTE)
+
+            tabChoices.update(alpha.id) { TabChoice(hidden = setOf(NOTES_ROUTE)) }
+
+            assertThat(vm.navTabs.first { it != null && NOTES_ROUTE !in it.shown }!!.permitted).contains(NOTES_ROUTE)
         }
 
     @Test
@@ -144,7 +195,8 @@ class MainViewModelSwitchTest {
             assertThat(event.reminder).isEqualTo(real)
             assertThat(selections).containsExactly(zeta.id)
             // Zeta's member cannot view Booking: the shell lands on Expenses and drops the link.
-            assertThat(BusinessSwitching.landingRoute(event.tabs, openingReminder = BOOKING_ROUTE in event.tabs)).isEqualTo(EXPENSES_ROUTE)
+            assertThat(BusinessSwitching.landingRoute(event.tabs, openingReminder = BOOKING_ROUTE in event.tabs.permitted))
+                .isEqualTo(EXPENSES_ROUTE)
         }
 
     @Test
@@ -172,6 +224,7 @@ class MainViewModelSwitchTest {
                         },
                     businessSelector = stubborn,
                     bookingRepository = bookingRepository(),
+                    navTabsSource = NavTabsSource(guard, tabChoices),
                 )
             vm.switchBusiness(zeta.id)
             assertThat(vm.pendingSwitch.first { it != null }).isEqualTo(BusinessSwitchEvent.Refused(zeta.id))
@@ -186,7 +239,7 @@ class MainViewModelSwitchTest {
             val event = vm.pendingSwitch.first { it != null } as BusinessSwitchEvent.Switched
             assertThat(event.businessId).isEqualTo(zeta.id)
             assertThat(event.announce).isFalse()
-            assertThat(event.tabs).containsExactly(EXPENSES_ROUTE)
+            assertThat(event.tabs.permitted).containsExactly(EXPENSES_ROUTE)
             assertThat(selections).isEmpty()
         }
 

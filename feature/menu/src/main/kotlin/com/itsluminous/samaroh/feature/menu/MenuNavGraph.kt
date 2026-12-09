@@ -1,5 +1,6 @@
 package com.itsluminous.samaroh.feature.menu
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -27,6 +28,7 @@ import com.itsluminous.samaroh.feature.menu.ui.settings.LanguagePickerScreen
 import com.itsluminous.samaroh.feature.menu.ui.settings.ReminderSettingsScreen
 import com.itsluminous.samaroh.feature.menu.ui.settings.SettingsScreen
 import com.itsluminous.samaroh.feature.menu.ui.settings.SyncStatusScreen
+import com.itsluminous.samaroh.feature.menu.ui.settings.TabsScreen
 
 /** Route of the Menu tab's start destination. */
 const val MENU_ROUTE = "menu"
@@ -69,6 +71,8 @@ fun NavGraphBuilder.syncStatusGraph(
  *   home shows a back arrow that pops it via [onBack]; false when the Menu is the start
  *   destination (a member with no viewable module) — nothing lies beneath it then. A
  *   [State] because it follows the root back stack (ADR-099).
+ * @param interceptSystemBack system back on the Menu home runs [onBack] too (the shell sets it
+ *   while the arrow opens the landing tab instead of popping, ADR-119). A [State] (ADR-099).
  * @param onBack pops the Menu back to the tab beneath it.
  * @param onSignIn the identity row's "Sign in" while the device has no session (ADR-089)
  *   — the app shell opens the sign-in step on top of the current screen, data intact.
@@ -83,6 +87,7 @@ fun NavGraphBuilder.syncStatusGraph(
  */
 fun NavGraphBuilder.menuGraph(
     canGoBack: State<Boolean> = mutableStateOf(false),
+    interceptSystemBack: State<Boolean> = mutableStateOf(false),
     onBack: () -> Unit = {},
     onOpenReports: () -> Unit = {},
     openSettings: State<Boolean> = mutableStateOf(false),
@@ -96,6 +101,11 @@ fun NavGraphBuilder.menuGraph(
 ) {
     composable(MENU_ROUTE) {
         val hasParent by canGoBack
+        // System back on the Menu home does what its arrow does when that opens a tab rather
+        // than popping (ADR-119). Registered before the nested host, whose own back handling
+        // (inner screens) takes precedence while it has something to pop.
+        val intercept by interceptSystemBack
+        BackHandler(enabled = intercept, onBack = onBack)
         val settingsRequested by openSettings
         val origin by helpOrigin
         val pendingHelpTarget by helpTarget
@@ -122,6 +132,7 @@ private object MenuRoutes {
     const val SYNC_STATUS = "menu_settings_sync"
     const val BUSINESS_PROFILE = "menu_settings_business"
     const val EVENT_TYPES = "menu_settings_event_types"
+    const val TABS = "menu_settings_tabs"
     const val MEMBERS = "menu_members"
     const val ABOUT = "menu_about"
     const val HELP = "menu_help?${HelpViewModel.SCREEN_ARG}={${HelpViewModel.SCREEN_ARG}}"
@@ -142,6 +153,7 @@ internal fun routeForHelpTarget(deepLinkId: String): String? =
         HelpDeepLinkIds.MENU_SETTINGS_SYNC -> MenuRoutes.SYNC_STATUS
         HelpDeepLinkIds.MENU_SETTINGS_BUSINESS -> MenuRoutes.BUSINESS_PROFILE
         HelpDeepLinkIds.MENU_SETTINGS_EVENT_TYPES -> MenuRoutes.EVENT_TYPES
+        HelpDeepLinkIds.MENU_SETTINGS_TABS -> MenuRoutes.TABS
         HelpDeepLinkIds.MENU_SETTINGS_REMINDERS -> MenuRoutes.REMINDERS
         HelpDeepLinkIds.MENU_MEMBERS -> MenuRoutes.MEMBERS
         HelpDeepLinkIds.MENU_ABOUT -> MenuRoutes.ABOUT
@@ -165,10 +177,18 @@ internal fun routeFor(
         MenuScreenTarget.SYNC_STATUS -> MenuRoutes.SYNC_STATUS
         MenuScreenTarget.BUSINESS_PROFILE -> MenuRoutes.BUSINESS_PROFILE
         MenuScreenTarget.EVENT_TYPES -> MenuRoutes.EVENT_TYPES
+        MenuScreenTarget.TABS -> MenuRoutes.TABS
         MenuScreenTarget.MEMBERS -> MenuRoutes.MEMBERS
         MenuScreenTarget.ABOUT -> MenuRoutes.ABOUT
         MenuScreenTarget.HELP -> MenuRoutes.help(helpOrigin)
     }
+
+/**
+ * The screen a nested route sits on when opened from outside Settings (Help "Show me", menu
+ * search): Tabs sits on Settings, so its back (and the page closing itself when there is
+ * nothing to choose, ADR-119) returns to Settings. Null: directly over the Menu home.
+ */
+internal fun parentRouteOf(route: String): String? = if (route == MenuRoutes.TABS) MenuRoutes.SETTINGS else null
 
 /**
  * Guide screen id of a Menu-graph route (ADR-108 mapping table): every Settings subscreen
@@ -179,7 +199,7 @@ internal fun helpScreenIdFor(route: String?): String? =
     when (route) {
         MenuRoutes.HOME, MenuRoutes.ABOUT -> HelpScreenIds.MENU
         MenuRoutes.SETTINGS, MenuRoutes.LANGUAGE, MenuRoutes.REMINDERS, MenuRoutes.SYNC_STATUS,
-        MenuRoutes.BUSINESS_PROFILE, MenuRoutes.EVENT_TYPES,
+        MenuRoutes.BUSINESS_PROFILE, MenuRoutes.EVENT_TYPES, MenuRoutes.TABS,
         -> HelpScreenIds.SETTINGS
         MenuRoutes.MEMBERS -> HelpScreenIds.MEMBERS
         // The Help screen itself: reported so the assistant context resolves the guide index.
@@ -213,6 +233,7 @@ private fun MenuTabHost(
     LaunchedEffect(helpTarget) {
         val route = helpTarget?.let(::routeForHelpTarget) ?: return@LaunchedEffect
         navController.popBackStack(MenuRoutes.HOME, inclusive = false)
+        parentRouteOf(route)?.let { navController.navigate(it) }
         if (route != MenuRoutes.HOME) navController.navigate(route) { launchSingleTop = true }
         onHelpTargetConsumed()
     }
@@ -231,7 +252,9 @@ private fun MenuTabHost(
             MenuHomeScreen(
                 onBack = onBack,
                 onOpenMenuScreen = { target ->
-                    navController.navigate(routeFor(target, helpOrigin)) { launchSingleTop = true }
+                    val route = routeFor(target, helpOrigin)
+                    parentRouteOf(route)?.let { navController.navigate(it) }
+                    navController.navigate(route) { launchSingleTop = true }
                 },
                 onOpenReport = { reportArg ->
                     if (reportArg == null) onOpenReports() else onOpenReportDetail(reportArg)
@@ -248,6 +271,7 @@ private fun MenuTabHost(
                 onOpenSyncStatus = { navController.navigate(MenuRoutes.SYNC_STATUS) },
                 onOpenBusinessProfile = { navController.navigate(MenuRoutes.BUSINESS_PROFILE) },
                 onOpenEventTypes = { navController.navigate(MenuRoutes.EVENT_TYPES) },
+                onOpenTabs = { navController.navigate(MenuRoutes.TABS) { launchSingleTop = true } },
             )
         }
         composable(MenuRoutes.LANGUAGE) {
@@ -264,6 +288,9 @@ private fun MenuTabHost(
         }
         composable(MenuRoutes.EVENT_TYPES) {
             EventTypesScreen(onBack = { navController.popBackStack() })
+        }
+        composable(MenuRoutes.TABS) {
+            TabsScreen(onBack = { navController.popBackStack(MenuRoutes.TABS, inclusive = true) })
         }
         composable(MenuRoutes.MEMBERS) {
             MembersScreen(onBack = { navController.popBackStack() })

@@ -23,6 +23,13 @@ class MenuSearchFilterTest {
     ): List<String> = MenuSearch.filter(resolved, query, isOwner, isSignedIn).map { it.entry.id }
 
     @Test
+    fun `tabs is found only when the Tabs setting exists (ADR-119)`() {
+        assertThat(ids("tabs")).doesNotContain("tabs")
+        val found = MenuSearch.filter(resolved, "tabs", isOwner = true, isSignedIn = true, tabChoiceAvailable = true).map { it.entry.id }
+        assertThat(found).contains("tabs")
+    }
+
+    @Test
     fun `quality finds the image-quality row`() {
         assertThat(ids("quality")).contains("image_quality")
     }
