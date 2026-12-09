@@ -1,6 +1,7 @@
 package com.itsluminous.samaroh.core.google.backup
 
 import android.content.Context
+import com.itsluminous.samaroh.core.auth.PermissionGuard
 import com.itsluminous.samaroh.core.data.repository.BusinessRepository
 import com.itsluminous.samaroh.core.google.drive.DriveFileRef
 import com.itsluminous.samaroh.core.google.drive.DriveTarget
@@ -19,6 +20,11 @@ import javax.inject.Singleton
  * logo, the sole embedded binary) zipped and uploaded to Drive
  * `Samaroh/{Business}/backups/backup-YYYY-MM-DD-HHmm.zip`. On success the
  * business settings' `last_backup_at` is updated through the repository (Room + outbox).
+ *
+ * Owner-only (§4.4, ADR-120): a backup job outlives sign-out, so after another account
+ * signs in on the same device a scheduled job could export a business that account only
+ * belongs to into ITS Drive and queue a `last_backup_at` write RLS rejects. The pass fails
+ * (the worker's bounded retries cover an owner whose session is still restoring).
  */
 @Singleton
 class BackupEngine
@@ -28,10 +34,12 @@ class BackupEngine
         private val exporter: BackupExporter,
         private val driveUploader: DriveUploader,
         private val businessRepository: BusinessRepository,
+        private val permissionGuard: PermissionGuard,
         private val clock: Clock,
     ) {
         suspend fun backUpNow(businessId: String): Result<DriveFileRef> =
             runCatching {
+                check(permissionGuard.isOwner(businessId).first()) { "backups are owner-only" }
                 val business =
                     businessRepository.business(businessId)
                         ?: error("unknown business $businessId")

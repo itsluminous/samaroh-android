@@ -5713,10 +5713,11 @@ start-destination filing of saved state (navigation 2.8.5); both orders are e2e-
 first until the tab gate moves an unpermitted one (pre-existing window, feature gates still
 hide the data).
 
-## ADR-120 — Calendar sync runs only for accounts that may manage it (2026-12-09)
+## ADR-120 — Calendar sync and backups run only for accounts that may manage them (2026-12-09)
 
 **Status:** accepted. Field report (kupraki, 2026-12-09). No frozen-contract change: one
-`core:auth` helper, one injected dependency in `CalendarSyncEngine`, a narrower toggle gate.
+`core:auth` helper, `PermissionGuard` injected into `CalendarSyncEngine` and `BackupEngine`,
+a narrower toggle gate.
 Web has no Google Calendar sync and never writes `business_settings` — nothing to mirror.
 
 **Context.** A member who owns their own business (Google linked, calendar sync once on)
@@ -5743,6 +5744,11 @@ AND `settings.manage_business`; owners hold both (`PermissionMatrix.fullAccess`)
 2. The Settings toggle and `setGcalSyncEnabled` use the same predicate (was owner or
    `gcal_sync` alone). `gcal_sync` without `manage_business` could only queue a rejected
    write; no live member holds that mix (2026-12-09).
+3. Same class, backups: `BackupEngine.backUpNow` fails unless the account owns the
+   business. WorkManager jobs survive sign-out, so an owner's scheduled backup could run
+   after another account (a member) signs in on the same phone: it exported the business
+   into that account's Drive and queued a rejected `last_backup_at` write. The worker's
+   bounded retries cover an owner whose session is still restoring.
 
 **Not changed.** RLS (a migration letting `gcal_sync` write the calendar columns is a
 separate, owner-approved change); the whole-row upsert (all tables push whole rows; the
@@ -5751,4 +5757,5 @@ columns are synced, none is device-local); Discard (already offered on the error
 **Tests.** `MemberCalendarSyncTest` (real Room, repositories and `DefaultPermissionGuard`,
 faked Calendar API): viewer device makes no calendar and queues nothing, before and after a
 Discard re-pull; the owner device still registers its calendar. `SettingsViewModelTest`:
-the toggle needs both keys.
+the toggle needs both keys. `MemberBackupTest`: no upload and no write for a business the
+account does not own; the owner's backup still records `last_backup_at`.
